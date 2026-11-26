@@ -30,7 +30,7 @@ Au premier lancement, Windows peut afficher « Windows a protégé votre ordinat
 | `Ctrl+Z` / `Ctrl+Y` | Annuler / rétablir |
 | `Échap` | Désélectionne |
 
-Les boutons Couper, Supprimer, Annuler et Rétablir sont au-dessus de la timeline, et les raccourcis de base sont rappelés en bas de la fenêtre. Clic droit sur un plan : changer d'angle, couper ici, supprimer. Un clic sur une tuile vaut sa touche. Cliquer sur la règle déplace la tête de lecture, cliquer sur un segment le sélectionne, glisser un bord de segment déplace la coupe. Glisser une piste caméra (ou `‹ ›`) corrige la synchro, tant que « Synchro verrouillée » n'est pas actif (il s'active à la première coupe, un clic le libère).
+Les icônes au-dessus de la timeline (lecture, couper, supprimer, annuler, rétablir, verrou de synchro, zoom) affichent leur nom et leur raccourci au survol, et les raccourcis de base sont rappelés en bas de la fenêtre. Clic droit sur un plan : changer d'angle, couper ici, supprimer. Un clic sur une tuile vaut sa touche. Cliquer sur la règle déplace la tête de lecture, cliquer sur un plan le sélectionne, glisser un bord de plan déplace la coupe. Glisser une piste caméra (ou `‹ ›`) corrige la synchro, tant que le cadenas de synchro est ouvert (il se ferme à la première coupe, un clic le rouvre).
 
 Les projets sont enregistrés automatiquement dans `%APPDATA%\MulticamSwitcher\projects`, les proxys dans `%LOCALAPPDATA%\MulticamSwitcher\cache` (supprimable sans risque). L'export écrit `<nom>.plan.json`, `<nom>.otio` et `<nom>.drp` dans `<dossier de l'angle 1>\Multicam_Export\`.
 

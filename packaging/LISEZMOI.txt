@@ -32,7 +32,7 @@ UTILISATION
    Un clic sur une vignette fait la même chose.
 4. Corriger : cliquer un plan de la piste « Montage » puis une touche 1 à 4 pour
    changer son angle, ou glisser ses bords. Suppr supprime le plan sélectionné.
-   Pour découper un plan sans changer d'angle : C (ou le bouton « Couper »), puis 1 à 4
+   Pour découper un plan sans changer d'angle : C (ou l'icône ciseaux), puis 1 à 4
    pour donner un autre angle à la partie droite. Clic droit sur un plan : changer
    d'angle, couper ici, supprimer.
 5. « Exporter vers Resolve ».

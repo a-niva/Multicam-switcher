@@ -21,6 +21,7 @@ import {
   type View
 } from './geometry';
 import { getPeaks } from './peaks';
+import { CutIcon, DeleteIcon, LockIcon, PauseIcon, PlayIcon, RedoIcon, ResyncIcon, UndoIcon, ZoomIcon } from './icons';
 import './timeline.css';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -303,52 +304,49 @@ export function Timeline() {
   return (
     <div className="tl">
       <div className="tl-bar">
-        <button className="tl-play" onMouseDown={noFocus} onClick={togglePlay} title={playing ? 'Pause (Espace)' : 'Lecture (Espace)'}>
-          {playing ? '❚❚' : '▶'}
+        <button className="tl-icon tl-play" onMouseDown={noFocus} onClick={togglePlay} title={playing ? 'Pause (Espace)' : 'Lecture (Espace)'}>
+          {playing ? <PauseIcon /> : <PlayIcon />}
         </button>
         <span className="mono tl-tc">{framesToTimecode(frame, project.fps)}</span>
         <span className="tl-group">
-          <button onMouseDown={noFocus} onClick={() => split()} title="Couper le plan à la tête de lecture (C)">
-            Couper
+          <button className="tl-icon" onMouseDown={noFocus} onClick={() => split()} title="Couper (C)">
+            <CutIcon />
           </button>
-          <button onMouseDown={noFocus} onClick={removeSelected} disabled={selection === null || project.cuts.length < 2} title="Supprimer le plan sélectionné (Suppr)">
-            Supprimer
+          <button className="tl-icon" onMouseDown={noFocus} onClick={removeSelected} disabled={selection === null || project.cuts.length < 2} title="Supprimer le plan (Suppr)">
+            <DeleteIcon />
           </button>
         </span>
         <span className="tl-group">
-          <button onMouseDown={noFocus} onClick={undo} disabled={!canUndo} title="Annuler (Ctrl+Z)">
-            Annuler
+          <button className="tl-icon" onMouseDown={noFocus} onClick={undo} disabled={!canUndo} title="Annuler (Ctrl+Z)">
+            <UndoIcon />
           </button>
-          <button onMouseDown={noFocus} onClick={redo} disabled={!canRedo} title="Rétablir (Ctrl+Y)">
-            Rétablir
+          <button className="tl-icon" onMouseDown={noFocus} onClick={redo} disabled={!canRedo} title="Rétablir (Ctrl+Y)">
+            <RedoIcon />
           </button>
         </span>
-        <button
-          className={`tl-lock${locked ? ' on' : ''}`}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={locked ? unlockSync : lockSync}
-          title={locked ? 'Cliquer pour libérer les pistes caméra' : 'Cliquer pour figer les pistes caméra'}
-        >
-          {locked ? 'Synchro verrouillée' : 'Synchro déverrouillée'}
-        </button>
-        {lockHint && <span className="dim">Déverrouillez la synchro pour décaler une piste.</span>}
-        {syncing ? (
-          <span className="dim">Synchronisation…</span>
-        ) : (
-          !locked &&
-          project.angles.filter((a) => a.media.hasAudio).length > 1 && (
-            <button onMouseDown={(e) => e.preventDefault()} onClick={() => void runAutoSync()}>
-              Resynchroniser
+        <span className="tl-group">
+          <button
+            className={`tl-icon tl-lock${locked ? ' on' : ''}`}
+            onMouseDown={noFocus}
+            onClick={locked ? unlockSync : lockSync}
+            title={locked ? 'Synchro verrouillée (cliquer pour pouvoir décaler les pistes)' : 'Synchro libre (cliquer pour la verrouiller)'}
+          >
+            <LockIcon open={!locked} />
+          </button>
+          {!syncing && !locked && project.angles.filter((a) => a.media.hasAudio).length > 1 && (
+            <button className="tl-icon" onMouseDown={noFocus} onClick={() => void runAutoSync()} title="Resynchroniser par le son">
+              <ResyncIcon />
             </button>
-          )
-        )}
+          )}
+        </span>
+        {lockHint && <span className="dim">Déverrouillez la synchro pour décaler une piste.</span>}
+        {syncing && <span className="dim">Synchronisation…</span>}
         <span className="tl-spacer" />
-        <button onMouseDown={(e) => e.preventDefault()} onClick={() => zoomButton(1 / ZOOM_STEP)} title="Dézoomer (Ctrl+molette)">
-          −
+        <button className="tl-icon" onMouseDown={noFocus} onClick={() => zoomButton(1 / ZOOM_STEP)} title="Dézoomer (Ctrl+molette)">
+          <ZoomIcon plus={false} />
         </button>
-        <span className="dim">zoom</span>
-        <button onMouseDown={(e) => e.preventDefault()} onClick={() => zoomButton(ZOOM_STEP)} title="Zoomer (Ctrl+molette)">
-          +
+        <button className="tl-icon" onMouseDown={noFocus} onClick={() => zoomButton(ZOOM_STEP)} title="Zoomer (Ctrl+molette)">
+          <ZoomIcon plus />
         </button>
       </div>
       <div className="tl-body">

@@ -184,7 +184,7 @@ try {
     else await press(k);
     if (sec === 5.5) {
       await sleep(100);
-      check((await text('.tl-lock')) === 'Synchro verrouillée', 'lock on after the first cut');
+      check((await evaluate("document.querySelector('.tl-lock')?.classList.contains('on') ?? false")), 'lock on after the first cut');
     }
   }
   await at(19);
@@ -284,7 +284,7 @@ try {
   check(
     JSON.stringify(reopened.cuts) === JSON.stringify(finalProject.cuts) &&
       JSON.stringify(reopened.angles.map((a) => a.offsetFrames)) === JSON.stringify(want) &&
-      (await text('.tl-lock')) === 'Synchro verrouillée',
+      (await evaluate("document.querySelector('.tl-lock')?.classList.contains('on') ?? false")),
     '"Rouvrir le dernier projet" restores cuts, offsets and lock'
   );
 
