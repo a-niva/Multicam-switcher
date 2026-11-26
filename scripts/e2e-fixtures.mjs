@@ -330,7 +330,7 @@ async function simpleScenario() {
     await cdp('Input.dispatchMouseEvent', { type, x: xOf(midD), y: yMontage, button: 'right', clickCount: 1 });
   }
   const menuText = await until('plan menu', () => text('.tl-menu'), 3000);
-  check(/Angle 1/.test(menuText) && /Couper ici/.test(menuText) && /Supprimer le plan/.test(menuText), 'right click opens the plan menu');
+  check(/Caméra 1/.test(menuText) && /Couper ici/.test(menuText) && /Supprimer le plan/.test(menuText), 'right click opens the plan menu');
   await shot('05-menu.png');
   await press('Escape');
   await sleep(100);

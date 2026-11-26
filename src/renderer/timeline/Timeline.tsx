@@ -505,7 +505,7 @@ export function Timeline() {
                 }}
               >
                 <span className="tl-swatch" />
-                Angle {a.id}
+                Caméra {a.id}
                 <span className="dim">Cam {LETTERS[a.id - 1]}</span>
                 <kbd>Maj+{a.id}</kbd>
               </button>

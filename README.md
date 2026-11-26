@@ -1,8 +1,8 @@
 # Multicam Switcher
 
-Montage multicaméra simple pour Windows. Déposez jusqu'à 4 vidéos (même cadence) : l'app les synchronise par le son, vous coupez en direct avec les touches 1 à 4, puis « Exporter vers Resolve » crée un projet DaVinci Resolve avec V1–V4 synchronisées, V5 montée et A1–A4.
+Montage multicaméra simple pour Windows. Déposez vos vidéos ou leurs dossiers (jusqu'à 4 caméras, plusieurs clips par caméra, même cadence) : l'app range les clips par caméra, les synchronise par le son, vous coupez en direct avec les touches 1 à 4, puis « Exporter vers Resolve » crée un projet DaVinci Resolve avec V1–V4 synchronisées, V5 montée et A1–A4.
 
-*Simple multicam switcher for Windows: drop up to 4 clips, auto-sync by audio, cut live with keys 1–4, export a DaVinci Resolve timeline (V1–V4 synced + V5 edit). UI in French.*
+*Simple multicam switcher for Windows: drop up to 4 cameras (several clips each), auto-sync by audio, cut live with keys 1–4, export a DaVinci Resolve timeline (V1–V4 synced + V5 edit). UI in French.*
 
 ![Montage](docs/screens/03-montage.png)
 
@@ -23,16 +23,19 @@ Au premier lancement, Windows peut afficher « Windows a protégé votre ordinat
 | Touche | Action |
 |---|---|
 | `Espace` | Lecture / pause |
-| `1`–`4` | Coupe vers l'angle N à la tête de lecture ; si un plan est sélectionné, change son angle |
+| `1`–`4` | Coupe vers la caméra N à la tête de lecture |
+| `Maj`+`1`–`4` | Change la caméra du plan sélectionné |
 | `←` `→` | ±1 image (`Shift` : ±1 s) |
-| `C` | Coupe le plan à la tête de lecture (puis `1`–`4` pour changer l'angle de la partie droite) |
+| `C` | Coupe le plan à la tête de lecture (puis `Maj`+`1`–`4` pour changer la caméra de la partie droite) |
 | `Suppr` | Supprime le plan sélectionné |
 | `Ctrl+Z` / `Ctrl+Y` | Annuler / rétablir |
 | `Échap` | Désélectionne |
 
-Les icônes au-dessus de la timeline (lecture, couper, supprimer, annuler, rétablir, verrou de synchro, zoom) affichent leur nom et leur raccourci au survol, et les raccourcis de base sont rappelés en bas de la fenêtre. Clic droit sur un plan : changer d'angle, couper ici, supprimer. Un clic sur une tuile vaut sa touche. Cliquer sur la règle déplace la tête de lecture, cliquer sur un plan le sélectionne, glisser un bord de plan déplace la coupe. Glisser une piste caméra (ou `‹ ›`) corrige la synchro, tant que le cadenas de synchro est ouvert (il se ferme à la première coupe, un clic le rouvre).
+Les icônes au-dessus de la timeline (lecture, couper, supprimer, annuler, rétablir, verrou de synchro, zoom) affichent leur nom et leur raccourci au survol, et les raccourcis de base sont rappelés en bas de la fenêtre. Clic droit sur un plan : changer de caméra, couper ici, supprimer. Un clic sur une tuile vaut sa touche. Cliquer sur la règle déplace la tête de lecture, cliquer sur un plan le sélectionne, glisser un bord de plan déplace la coupe. Glisser un clip d'une piste caméra corrige la synchro de ce clip seul, les boutons `‹ ›` décalent toute la caméra, tant que le cadenas de synchro est ouvert (il se ferme à la première coupe, un clic le rouvre).
 
-Les projets sont enregistrés automatiquement dans `%APPDATA%\MulticamSwitcher\projects`, les proxys dans `%LOCALAPPDATA%\MulticamSwitcher\cache` (supprimable sans risque). L'export écrit `<nom>.plan.json`, `<nom>.otio` et `<nom>.drp` dans `<dossier de l'angle 1>\Multicam_Export\`.
+**Plusieurs clips par caméra.** Une caméra qui s'arrête et repart, ou qui découpe ses fichiers (4 Go / 30 min sur Sony A7 III et Canon EOS RP), donne plusieurs clips : déposez-les tous, ou leurs dossiers. Les clips sont rangés par caméra : un dossier par caméra (par exemple les dossiers des cartes), sinon d'après le modèle de caméra inscrit dans le fichier, sinon d'après le début du nom (`C0001…`, `MVI_…`). Au-delà de 4 caméras, les clips en trop ne sont pas importés (un message le dit). Dans une caméra, les clips suivent leur date de tournage. Chaque clip est synchronisé seul par le son ; un clip sans son ou impossible à caler reste à la suite du précédent et affiche « synchro incertaine ». Déposer des fichiers sur une piste caméra (ou son nom) les ajoute à cette caméra. Clic droit sur un clip : « Déplacer vers la caméra N », « Retirer ce clip ». Entre deux clips d'une caméra, sa vignette est noire et sa touche est sans effet.
+
+Les projets sont enregistrés automatiquement dans `%APPDATA%\MulticamSwitcher\projects`, les proxys dans `%LOCALAPPDATA%\MulticamSwitcher\cache` (supprimable sans risque). L'export écrit `<nom>.plan.json`, `<nom>.otio` et `<nom>.drp` dans `<dossier du premier clip de la caméra 1>\Multicam_Export\`.
 
 ## Développement
 
@@ -46,9 +49,9 @@ npm run check      # typecheck + tests
 npm run package    # version portable : Bureau\MulticamSwitcher-portable\ + .zip
 ```
 
-- `powershell -File scripts/make-fixtures.ps1` : 4 clips de test synchronisés dans `fixtures/media/`.
-- `node scripts/e2e-fixtures.mjs [--export] [--shots docs/screens] [--exe "<dossier>\Multicam Switcher.exe"]` : pilote l'app construite (ou portable) sur les fixtures. Données dans un dossier temporaire ; avec `--export`, les projets Resolve s'appellent `MCTestI_*` et sont à supprimer ensuite, ainsi que `fixtures/media/Multicam_Export`.
-- `py -3.13 resolve-bridge/roundtrip.py <plan.json>` : reconstruit un plan dans Resolve, le relit et affiche `ROUNDTRIP: PASS`.
+- `powershell -File scripts/make-fixtures.ps1` : 4 clips de test synchronisés dans `fixtures/media/`, et un jeu « multi » dans `fixtures/media/multi/camN/` (la caméra 2 en deux clips avec un trou ; décalages attendus dans `fixtures/expected-multi.json`).
+- `node scripts/e2e-fixtures.mjs [--multi] [--export] [--shots docs/screens] [--port 9541] [--prefix MCTestI] [--exe "<dossier>\Multicam Switcher.exe"]` : pilote l'app construite (ou portable) sur les fixtures ; `--multi` dépose les 4 dossiers du jeu multi. Données dans un dossier temporaire ; avec `--export`, les projets Resolve s'appellent `MCTestI_*` (`MCMulti_*` avec `--multi`) et sont à supprimer ensuite, ainsi que le dossier `Multicam_Export` créé à côté du premier clip de la caméra 1.
+- `py -3.13 resolve-bridge/fixture_plan.py <plan.json> [--multi]` écrit un plan pour les fixtures ; `py -3.13 resolve-bridge/roundtrip.py <plan.json> [--prefix MCRoundtrip]` : reconstruit un plan dans Resolve, le relit et affiche `ROUNDTRIP: PASS`.
 - Conception : [PLAN.md](PLAN.md), [DEVELOPMENT.md](DEVELOPMENT.md), [docs/DECISIONS.md](docs/DECISIONS.md), recette : [docs/CHECKLIST.md](docs/CHECKLIST.md).
 
 La version portable embarque ffmpeg/ffprobe (build GPL de [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), copiés depuis `C:\ffmpeg`, avec leur licence) et Python 3.13 « embeddable » (téléchargé depuis python.org, signature vérifiée).

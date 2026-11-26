@@ -1,8 +1,9 @@
 MULTICAM SWITCHER (version portable)
 ====================================
 
-Montage multicaméra simple : jusqu'à 4 vidéos, synchronisées automatiquement par le son.
-On choisit l'angle en direct avec les touches 1 à 4, puis on exporte vers DaVinci Resolve.
+Montage multicaméra simple : jusqu'à 4 caméras, plusieurs clips par caméra, synchronisés
+automatiquement par le son. On choisit la caméra en direct avec les touches 1 à 4, puis on
+exporte vers DaVinci Resolve.
 
 
 INSTALLATION
@@ -20,28 +21,37 @@ NVIDIA et AMD sont accélérées, les autres passent en mode logiciel (plus lent
 
 UTILISATION
 -----------
-1. Glisser 1 à 4 vidéos dans la fenêtre.
+1. Glisser les vidéos, ou leurs dossiers, dans la fenêtre (jusqu'à 4 caméras).
    Elles doivent toutes avoir la même cadence (par exemple toutes en 25p, ou toutes en 23,976p).
-2. L'application prépare des copies légères (« proxys ») puis synchronise les angles
+   Une caméra peut avoir plusieurs clips (arrêt puis reprise, fichiers découpés à 4 Go ou
+   30 min). Les clips sont rangés par caméra : un dossier par caméra (le plus simple : un
+   dossier par carte), sinon d'après le modèle de caméra inscrit dans le fichier, sinon
+   d'après le début du nom (C0001..., MVI_...). Dans une caméra, ils suivent leur date de
+   tournage. Au-delà de 4 caméras, les clips en trop ne sont pas importés.
+   Pour ajouter des clips à une caméra précise : les déposer sur sa piste (ou son nom).
+2. L'application prépare des copies légères des vidéos puis synchronise chaque clip
    par le son. Elle choisit seule la piste audio la plus exploitable de chaque fichier
-   (une piste muette est ignorée), prend comme référence l'angle au son le plus long, et
-   recale un angle difficile en passant par un autre angle déjà synchronisé.
-   Une piste marquée « synchro incertaine » se corrige en la glissant ou avec ses
-   boutons ‹ › (une image à la fois).
+   (une piste muette est ignorée), prend comme référence le clip au son le plus long, et
+   recale un clip difficile en passant par un autre clip déjà synchronisé.
+   Un clip sans son, ou impossible à caler, reste à la suite du précédent.
+   Un clip marqué « synchro incertaine » se corrige en le glissant ; les boutons ‹ ›
+   d'une piste décalent toute la caméra (une image à la fois).
+   Clic droit sur un clip : « Déplacer vers la caméra N », « Retirer ce clip ».
 3. Lancer la lecture (Espace) et appuyer sur 1, 2, 3 ou 4 pour couper vers cet angle.
    Un clic sur une vignette fait la même chose.
-4. Corriger : cliquer un plan de la piste « Montage » puis une touche 1 à 4 pour
-   changer son angle, ou glisser ses bords. Suppr supprime le plan sélectionné.
+4. Corriger : cliquer un plan de la piste « Montage » puis Maj + 1 à 4 pour
+   changer sa caméra, ou glisser ses bords. Suppr supprime le plan sélectionné.
    Pour découper un plan sans changer d'angle : C (ou l'icône ciseaux), puis 1 à 4
-   pour donner un autre angle à la partie droite. Clic droit sur un plan : changer
-   d'angle, couper ici, supprimer.
+   pour donner une autre caméra à la partie droite. Clic droit sur un plan : changer
+   de caméra, couper ici, supprimer.
 5. « Exporter vers Resolve ».
 
 Le travail est enregistré automatiquement. « Rouvrir le dernier projet » le retrouve.
 
 Raccourcis :
   Espace           lecture / pause
-  1 à 4            couper vers l'angle (ou changer l'angle du plan sélectionné)
+  1 à 4            couper vers la caméra
+  Maj + 1 à 4      changer la caméra du plan sélectionné
   C                couper le plan à la tête de lecture
   ← →              une image avant / arrière (Maj : une seconde)
   Suppr            supprimer le plan sélectionné
@@ -51,9 +61,10 @@ Raccourcis :
 
 EXPORT VERS DAVINCI RESOLVE
 ---------------------------
-L'export crée un dossier « Multicam_Export » à côté de la vidéo de l'angle 1, avec :
-  - un projet Resolve tout prêt et le fichier .drp : pistes V1 à V4 (chaque angle complet,
-    synchronisé), V5 « MONTAGE » (les angles choisis) et A1 à A4 (le son de chaque angle) ;
+L'export crée un dossier « Multicam_Export » à côté du premier clip de la caméra 1, avec :
+  - un projet Resolve tout prêt et le fichier .drp : pistes V1 à V4 (tous les clips de chaque
+    caméra, synchronisés), V5 « MONTAGE » (les plans choisis) et A1 à A4 (le son de chaque
+    caméra) ;
   - un fichier .otio de secours.
 
 Création automatique du projet : il faut DaVinci Resolve STUDIO (version payante) 20,
@@ -71,8 +82,8 @@ pointe vers elles. Ne pas les renommer ou les déplacer après l'export.
 
 BON À SAVOIR
 ------------
-- Les proxys sont stockés dans %LOCALAPPDATA%\MulticamSwitcher\cache (environ 1 à 2 Go
-  par heure de vidéo et par angle). On peut vider ce dossier sans risque quand le
+- Les copies légères des vidéos sont stockées dans %LOCALAPPDATA%\MulticamSwitcher\cache
+  (environ 1 à 2 Go par heure de vidéo et par caméra). On peut vider ce dossier sans risque quand le
   montage est terminé.
 - Les projets sont dans %APPDATA%\MulticamSwitcher\projects.
 - Désinstaller = supprimer ce dossier (et les deux dossiers ci-dessus si on veut).

@@ -9,7 +9,7 @@ import { useStore } from './store';
 /** Shown in the help line under the timeline, in this order. */
 export const SHORTCUTS = [
   { keys: 'Espace', action: 'Lecture' },
-  { keys: '1–4', action: 'Couper vers cet angle' },
+  { keys: '1–4', action: 'Couper vers cette caméra' },
   { keys: 'C', action: 'Couper' },
   { keys: 'Suppr', action: 'Supprimer le plan' },
   { keys: '← →', action: 'Image par image' },
