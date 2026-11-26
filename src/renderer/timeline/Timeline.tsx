@@ -98,6 +98,8 @@ export function Timeline() {
 
     const unsub = useStore.subscribe((s, prev) => {
       if (s.project !== prev.project && (!prev.project || s.project?.name !== prev.project.name)) view.current = null;
+      // Refit when the timeline changes shape on its own: angles added, auto-sync finished.
+      if ((prev.syncing && !s.syncing) || s.project?.angles.length !== prev.project?.angles.length) view.current = null;
       let staticToo = s.project !== prev.project || s.selection !== prev.selection;
       if (s.frame !== prev.frame && s.playing && view.current) {
         // Follow the playhead while playing: page to it when it leaves the view.
@@ -272,7 +274,16 @@ export function Timeline() {
           {locked ? 'Synchro verrouillée' : 'Synchro déverrouillée'}
         </button>
         {lockHint && <span className="dim">Déverrouillez la synchro pour décaler une piste.</span>}
-        {syncing && <span className="dim">Synchronisation…</span>}
+        {syncing ? (
+          <span className="dim">Synchronisation…</span>
+        ) : (
+          !locked &&
+          project.angles.filter((a) => a.media.hasAudio).length > 1 && (
+            <button onMouseDown={(e) => e.preventDefault()} onClick={() => void runAutoSync()}>
+              Resynchroniser
+            </button>
+          )
+        )}
         <span className="tl-spacer" />
         <button onMouseDown={(e) => e.preventDefault()} onClick={() => zoomButton(1 / ZOOM_STEP)} title="Dézoomer (Ctrl+molette)">
           −
@@ -328,14 +339,6 @@ export function Timeline() {
             a.syncConfidence !== undefined && a.syncConfidence < SYNC_CONFIDENCE_THRESHOLD ? (
               <div key={a.id} className="tl-uncertain" style={{ top: rowTop(i), height: TRACK_H }}>
                 <span>synchro incertaine</span>
-                <button
-                  disabled={locked || syncing}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void runAutoSync()}
-                  title={locked ? 'Déverrouillez la synchro pour la recalculer' : undefined}
-                >
-                  Resynchroniser
-                </button>
               </div>
             ) : null
           )}

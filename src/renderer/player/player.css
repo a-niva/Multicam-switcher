@@ -1,8 +1,18 @@
 /* Lot C: program view and angle grid. Tokens come from styles.css (:root). */
 
+/* Program and tiles keep the 16:9 picture shape (no letterbox inside the outlines):
+   sizes come from the container (cq units), centred in their stage cell. */
 .program {
-  position: relative;
   height: 100%;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.program .frame {
+  position: relative;
+  width: min(100cqw, 100cqh * 16 / 9);
+  height: min(100cqh, 100cqw * 9 / 16);
   background: #000;
   border-radius: var(--radius);
   overflow: hidden;
@@ -22,11 +32,18 @@
 }
 
 .angle-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-2);
   height: 100%;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.angle-grid .tiles {
+  --tw: min((100cqw - var(--space-2)) / 2, (100cqh - var(--space-2)) / 2 * 16 / 9);
+  display: grid;
+  grid-template-columns: repeat(2, var(--tw));
+  grid-template-rows: repeat(2, calc(var(--tw) * 9 / 16));
+  gap: var(--space-2);
 }
 
 .tile {

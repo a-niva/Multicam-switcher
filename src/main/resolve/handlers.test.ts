@@ -74,6 +74,8 @@ describe('buildCommand', () => {
       PYTHONPATH: join(RESOLVE_SCRIPT_API, 'Modules'),
       PYTHONIOENCODING: 'utf-8'
     });
+    const t = buildCommand('s.py', 'p.json', 'o', { MULTICAM_RESOLVE_PREFIX: 'MCTest' });
+    expect(t.args.slice(-2)).toEqual(['--prefix', 'MCTest']);
     expect(RESOLVE_SCRIPT_LIB).toMatch(/fusionscript\.dll$/);
   });
 });

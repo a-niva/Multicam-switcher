@@ -82,9 +82,11 @@ function Tile({ id }: { id: AngleId }) {
 export function AngleGrid() {
   return (
     <div className="angle-grid">
-      {ANGLE_IDS.map((id) => (
-        <Tile key={id} id={id} />
-      ))}
+      <div className="tiles">
+        {ANGLE_IDS.map((id) => (
+          <Tile key={id} id={id} />
+        ))}
+      </div>
     </div>
   );
 }
