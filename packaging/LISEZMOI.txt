@@ -71,5 +71,9 @@ BON À SAVOIR
 - Désinstaller = supprimer ce dossier (et les deux dossiers ci-dessus si on veut).
 
 
-Composants inclus : Electron, FFmpeg (licence GPL, voir resources\ffmpeg\LICENSE),
+Projet open source (licence MIT, voir LICENSE.txt) :
+https://github.com/a-niva/Multicam-switcher
+
+Composants inclus : Electron (MIT), FFmpeg (licence GPL, voir resources\ffmpeg\LICENSE ;
+sources : https://ffmpeg.org/download.html et https://www.gyan.dev/ffmpeg/builds/),
 Python 3.13 (licence PSF).

@@ -1,26 +1,22 @@
 # Multicam Switcher
 
-Déposez jusqu'à 4 vidéos (même cadence), l'app les synchronise par l'audio, vous coupez en direct avec les touches 1 à 4, puis « Exporter vers Resolve » crée un projet Resolve avec V1–V4 synchronisées et V5 montée. Détails : [PLAN.md](PLAN.md).
+Montage multicaméra simple pour Windows. Déposez jusqu'à 4 vidéos (même cadence) : l'app les synchronise par le son, vous coupez en direct avec les touches 1 à 4, puis « Exporter vers Resolve » crée un projet DaVinci Resolve avec V1–V4 synchronisées, V5 montée et A1–A4.
+
+*Simple multicam switcher for Windows: drop up to 4 clips, auto-sync by audio, cut live with keys 1–4, export a DaVinci Resolve timeline (V1–V4 synced + V5 edit). UI in French.*
 
 ![Montage](docs/screens/03-montage.png)
 
-## Prérequis (Windows)
+## Télécharger et utiliser
 
-- **ffmpeg** dans `C:\ffmpeg\bin` (ou dans le PATH).
-- **Python 3.13** accessible par `py -3.13` (3.11 et 3.12 plantent avec le module Resolve).
-- **DaVinci Resolve Studio 20**, avec *Préférences > Système > Général > External scripting using* = **Local**. Resolve est lancé automatiquement s'il ne tourne pas.
-- Node.js 22 ou plus récent, Git.
+1. Téléchargez `MulticamSwitcher-portable.zip` dans les [Releases](https://github.com/a-niva/Multicam-switcher/releases/latest).
+2. Dézippez et lancez `Multicam Switcher.exe`. Rien à installer : ffmpeg et Python sont inclus.
+3. Mode d'emploi : `LISEZMOI.txt` dans le dossier.
 
-## Lancer
+Au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur » (application non signée) : « Informations complémentaires » puis « Exécuter quand même ».
 
-```
-npm ci
-npm run start
-```
-
-`npm run start` lance la version construite : après une mise à jour du code, faites `npm run build` avant. `npm run dev` lance la version de développement.
-
-Les projets sont enregistrés automatiquement dans `%APPDATA%\MulticamSwitcher\projects`, et les proxys dans `%LOCALAPPDATA%\MulticamSwitcher\cache` (vous pouvez supprimer ce dossier sans risque). L'export écrit `<nom>.plan.json`, `<nom>.otio` (secours : *File > Import > Timeline*) et `<nom>.drp` dans `<dossier de l'angle 1>\Multicam_Export\`.
+- **Système** : Windows 10/11 64 bits. Proxys accélérés sur NVIDIA (NVENC) et AMD (AMF), sinon encodage logiciel.
+- **Export Resolve automatique** : DaVinci Resolve **Studio** 20, avec *Préférences > Système > Général > External scripting using* = **Local**. Resolve est lancé tout seul si besoin.
+- **Resolve gratuit** : l'export écrit aussi un `.otio` à importer via *File > Import > Timeline*.
 
 ## Raccourcis
 
@@ -35,22 +31,27 @@ Les projets sont enregistrés automatiquement dans `%APPDATA%\MulticamSwitcher\p
 
 Un clic sur une tuile vaut sa touche. Cliquer sur la règle déplace la tête de lecture, cliquer sur un segment le sélectionne, glisser un bord de segment déplace la coupe. Glisser une piste caméra (ou `‹ ›`) corrige la synchro, tant que « Synchro verrouillée » n'est pas actif (il s'active à la première coupe, un clic le libère).
 
+Les projets sont enregistrés automatiquement dans `%APPDATA%\MulticamSwitcher\projects`, les proxys dans `%LOCALAPPDATA%\MulticamSwitcher\cache` (supprimable sans risque). L'export écrit `<nom>.plan.json`, `<nom>.otio` et `<nom>.drp` dans `<dossier de l'angle 1>\Multicam_Export\`.
+
 ## Développement
 
-- `npm run check` : typecheck et tests.
+Prérequis : Node.js 22+, Git, ffmpeg dans `C:\ffmpeg\bin` (ou le PATH), Python 3.13 via `py -3.13` (3.11 et 3.12 plantent avec le module Resolve), DaVinci Resolve Studio 20 pour l'export.
+
+```
+npm ci
+npm run start      # version construite (faire npm run build après une modification)
+npm run dev        # version de développement
+npm run check      # typecheck + tests
+npm run package    # version portable : Bureau\MulticamSwitcher-portable\ + .zip
+```
+
 - `powershell -File scripts/make-fixtures.ps1` : 4 clips de test synchronisés dans `fixtures/media/`.
-- `node scripts/e2e-fixtures.mjs [--export] [--shots docs/screens]` : pilote l'app construite sur les fixtures (dépôt, synchro, coupes, export). Données dans un dossier temporaire (`MULTICAM_DATA_DIR`) ; avec `--export`, les projets Resolve s'appellent `MCTestI_*` et sont à supprimer ensuite, ainsi que `fixtures/media/Multicam_Export`.
-- `py -3.13 resolve-bridge/roundtrip.py <plan.json>` : reconstruit un plan dans Resolve, le relit et affiche `ROUNDTRIP: PASS` (projet de test supprimé à la fin).
-- Checklist de recette : [docs/CHECKLIST.md](docs/CHECKLIST.md).
+- `node scripts/e2e-fixtures.mjs [--export] [--shots docs/screens] [--exe "<dossier>\Multicam Switcher.exe"]` : pilote l'app construite (ou portable) sur les fixtures. Données dans un dossier temporaire ; avec `--export`, les projets Resolve s'appellent `MCTestI_*` et sont à supprimer ensuite, ainsi que `fixtures/media/Multicam_Export`.
+- `py -3.13 resolve-bridge/roundtrip.py <plan.json>` : reconstruit un plan dans Resolve, le relit et affiche `ROUNDTRIP: PASS`.
+- Conception : [PLAN.md](PLAN.md), [DEVELOPMENT.md](DEVELOPMENT.md), [docs/DECISIONS.md](docs/DECISIONS.md), recette : [docs/CHECKLIST.md](docs/CHECKLIST.md).
 
-## Version portable (� partager)
+La version portable embarque ffmpeg/ffprobe (build GPL de [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), copiés depuis `C:\ffmpeg`, avec leur licence) et Python 3.13 « embeddable » (téléchargé depuis python.org, signature vérifiée).
 
-`npm run package` construit un dossier autonome, sans rien � installer, plus son zip :
-`Bureau\MulticamSwitcher-portable\` (environ 575 Mo, zip d'environ 230 Mo).
+## Licence
 
-- Contenu : l'app, ffmpeg/ffprobe (copi�s depuis `C:\ffmpeg`, avec leur licence GPL) et un Python 3.13 � embeddable �
-  (t�l�charg� depuis python.org, signature Authenticode v�rifi�e) pour le pont Resolve. Mode d'emploi : `LISEZMOI.txt`.
-- GPU : proxys en NVENC (NVIDIA), sinon AMF (AMD), sinon x264 logiciel, au premier profil qui marche.
-- Export : cr�ation automatique du projet avec Resolve **Studio** 20 (scripting externe = Local) ; avec la version
-  gratuite, import manuel du `.otio`.
-- V�rification : `node scripts/e2e-fixtures.mjs --export --exe "<dossier>\Multicam Switcher.exe"`.
+Code sous licence [MIT](LICENSE). La version portable inclut des composants tiers sous leurs propres licences : FFmpeg (GPL, sources sur [ffmpeg.org](https://ffmpeg.org/download.html) et [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)), Python (PSF), Electron/Chromium (MIT/BSD). DaVinci Resolve est une marque de Blackmagic Design ; ce projet n'y est pas affilié.

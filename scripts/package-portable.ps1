@@ -53,6 +53,7 @@ if (Test-Path $OutDir) {
 }
 Copy-Item $unpacked $OutDir -Recurse
 Copy-Item (Join-Path $root 'packaging\LISEZMOI.txt') $OutDir
+Copy-Item (Join-Path $root 'LICENSE') (Join-Path $OutDir 'LICENSE.txt')
 $zipOut = "$OutDir.zip"
 if (Test-Path $zipOut) { Remove-Item -Force $zipOut }
 tar.exe -a -c -f $zipOut -C (Split-Path -Parent $OutDir) (Split-Path -Leaf $OutDir)
