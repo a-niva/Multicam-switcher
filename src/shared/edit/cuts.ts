@@ -9,8 +9,6 @@
 //   4. all frames are integers.
 // All functions are pure: they never mutate their arguments.
 // A "segment index" is the index of the cut that opens the segment.
-//
-// TODO lot B: harden + test (≈15 cases on the invariants).
 
 import type { Angle, AngleId, Cut, Project } from '../types';
 
@@ -23,10 +21,12 @@ export interface Segment {
 
 /**
  * Restores the invariants: round, sort (stable), clamp negative frames to 0, keep the last cut
- * at any given frame, force the first cut to 0, merge same-angle neighbours.
+ * at any given frame, force the first cut to 0, merge same-angle neighbours. Cuts with a
+ * non-finite frame are dropped.
  */
 export function normalize(cuts: Cut[]): Cut[] {
   const sorted = cuts
+    .filter((c) => Number.isFinite(c.frame))
     .map((c) => ({ frame: Math.round(c.frame), angle: c.angle }))
     .sort((a, b) => a.frame - b.frame);
   const byFrame = new Map<number, AngleId>();
@@ -57,17 +57,23 @@ export function angleAt(cuts: Cut[], frame: number): AngleId | null {
 /**
  * Live cut: from `frame` until the next existing cut, the program shows `angle`.
  * A cut to the angle already on program at `frame` returns `cuts` unchanged (same reference).
- * With empty cuts, returns [{frame: 0, angle}].
+ * With empty cuts, returns [{frame: 0, angle}]. `frame` is rounded and clamped to >= 0;
+ * a non-finite frame returns `cuts` unchanged. A cut exactly on an existing cut replaces its angle.
  */
 export function cutAt(cuts: Cut[], frame: number, angle: AngleId): Cut[] {
+  if (!Number.isFinite(frame)) return cuts;
   if (cuts.length === 0) return [{ frame: 0, angle }];
-  if (angleAt(cuts, frame) === angle) return cuts;
-  return normalize([...cuts, { frame: Math.max(0, frame), angle }]);
+  const f = Math.max(0, Math.round(frame));
+  if (angleAt(cuts, f) === angle) return cuts;
+  return normalize([...cuts, { frame: f, angle }]);
 }
 
-/** Changes the angle of segment `index`, merging with same-angle neighbours. */
+/**
+ * Changes the angle of segment `index`, merging with same-angle neighbours.
+ * Same angle or invalid index: returns `cuts` unchanged (same reference).
+ */
 export function setSegmentAngle(cuts: Cut[], index: number, angle: AngleId): Cut[] {
-  if (index < 0 || index >= cuts.length) return cuts;
+  if (index < 0 || index >= cuts.length || cuts[index].angle === angle) return cuts;
   return normalize(cuts.map((c, i) => (i === index ? { ...c, angle } : c)));
 }
 
@@ -84,12 +90,14 @@ export function removeSegment(cuts: Cut[], index: number): Cut[] {
 /**
  * Moves cut `cutIndex` (the left edge of segment cutIndex) to `frame`, clamped strictly
  * between its neighbours: prev.frame + 1 <= frame <= next.frame - 1 (next = project end if last,
- * when `durationFrames` is given). Cut 0 cannot move (stays at 0).
+ * when `durationFrames` is given). Cut 0 cannot move (stays at 0). No segment ever becomes
+ * empty, so no merge is needed. Unchanged / impossible moves return `cuts` (same reference).
  */
 export function moveCutEdge(cuts: Cut[], cutIndex: number, frame: number, durationFrames?: number): Cut[] {
-  if (cutIndex <= 0 || cutIndex >= cuts.length) return cuts;
+  if (cutIndex <= 0 || cutIndex >= cuts.length || !Number.isFinite(frame)) return cuts;
   const min = cuts[cutIndex - 1].frame + 1;
   const max = cutIndex + 1 < cuts.length ? cuts[cutIndex + 1].frame - 1 : (durationFrames ?? Infinity) - 1;
+  if (max < min) return cuts;
   const f = Math.min(max, Math.max(min, Math.round(frame)));
   if (f === cuts[cutIndex].frame) return cuts;
   return cuts.map((c, i) => (i === cutIndex ? { ...c, frame: f } : c));

@@ -1,22 +1,27 @@
 // Renderer-side entry point for audio sync, called by the store's runAutoSync().
-// Lot B owns src/renderer/workers/**: TODO lot B: run correlate() in a Web Worker
-// (e.g. new Worker(new URL('./sync.worker.ts', import.meta.url), { type: 'module' }))
-// and keep this exact signature, which the frozen store depends on.
+// Runs correlate() in a Web Worker (sync.worker.ts), one short-lived worker per call.
+// Where Worker does not exist (Vitest in Node), it runs the same job synchronously.
+// The signature is a frozen contract: the store depends on it.
 
-import type { AngleId } from '../../shared/types';
-import { correlate, type CorrelationResult } from '../../shared/sync/correlate';
+import { runSync, type SyncInput, type SyncOutput, type SyncReply } from './syncJob';
 
-export interface SyncInput {
-  /** Reference PCM (angle 1, or the first angle with audio). */
-  ref: Int16Array;
-  /** Other angles' PCM, same sample rate. */
-  others: { id: AngleId; pcm: Int16Array }[];
-}
-
-export type SyncOutput = ({ id: AngleId } & CorrelationResult)[];
+export type { SyncInput, SyncOutput } from './syncJob';
 
 /** One CorrelationResult per entry of `others`, same order. Rejects if correlation fails. */
 export async function computeSync(input: SyncInput): Promise<SyncOutput> {
-  // Naive placeholder: runs on the UI thread.
-  return input.others.map(({ id, pcm }) => ({ id, ...correlate(input.ref, pcm) }));
+  if (typeof Worker === 'undefined') return runSync(input);
+  const worker = new Worker(new URL('./sync.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    return await new Promise<SyncOutput>((resolve, reject) => {
+      worker.onmessage = (ev: MessageEvent<SyncReply>) => {
+        if (ev.data.ok) resolve(ev.data.results);
+        else reject(new Error(ev.data.error));
+      };
+      worker.onerror = (ev) => reject(new Error(ev.message || 'Erreur du worker de synchro.'));
+      // Structured clone (no transfer): the caller's arrays stay usable.
+      worker.postMessage(input);
+    });
+  } finally {
+    worker.terminate();
+  }
 }
