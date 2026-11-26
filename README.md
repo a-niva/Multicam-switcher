@@ -23,13 +23,14 @@ Au premier lancement, Windows peut afficher « Windows a protégé votre ordinat
 | Touche | Action |
 |---|---|
 | `Espace` | Lecture / pause |
-| `1`–`4` | Coupe vers l'angle N à la tête de lecture ; si un segment est sélectionné, change son angle |
+| `1`–`4` | Coupe vers l'angle N à la tête de lecture ; si un plan est sélectionné, change son angle |
 | `←` `→` | ±1 image (`Shift` : ±1 s) |
-| `Suppr` | Supprime le segment sélectionné |
+| `C` | Coupe le plan à la tête de lecture (puis `1`–`4` pour changer l'angle de la partie droite) |
+| `Suppr` | Supprime le plan sélectionné |
 | `Ctrl+Z` / `Ctrl+Y` | Annuler / rétablir |
 | `Échap` | Désélectionne |
 
-Un clic sur une tuile vaut sa touche. Cliquer sur la règle déplace la tête de lecture, cliquer sur un segment le sélectionne, glisser un bord de segment déplace la coupe. Glisser une piste caméra (ou `‹ ›`) corrige la synchro, tant que « Synchro verrouillée » n'est pas actif (il s'active à la première coupe, un clic le libère).
+Les boutons Couper, Supprimer, Annuler et Rétablir sont au-dessus de la timeline, et les raccourcis de base sont rappelés en bas de la fenêtre. Clic droit sur un plan : changer d'angle, couper ici, supprimer. Un clic sur une tuile vaut sa touche. Cliquer sur la règle déplace la tête de lecture, cliquer sur un segment le sélectionne, glisser un bord de segment déplace la coupe. Glisser une piste caméra (ou `‹ ›`) corrige la synchro, tant que « Synchro verrouillée » n'est pas actif (il s'active à la première coupe, un clic le libère).
 
 Les projets sont enregistrés automatiquement dans `%APPDATA%\MulticamSwitcher\projects`, les proxys dans `%LOCALAPPDATA%\MulticamSwitcher\cache` (supprimable sans risque). L'export écrit `<nom>.plan.json`, `<nom>.otio` et `<nom>.drp` dans `<dossier de l'angle 1>\Multicam_Export\`.
 

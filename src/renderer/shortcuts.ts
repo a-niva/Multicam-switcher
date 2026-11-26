@@ -6,14 +6,15 @@ import type { AngleId } from '../shared/types';
 import { framesPerSecond } from '../shared/time';
 import { useStore } from './store';
 
+/** Shown in the help line under the timeline, in this order. */
 export const SHORTCUTS = [
-  { keys: 'Espace', action: 'Lecture / pause' },
-  { keys: '1–4', action: "Coupe vers l'angle N (ou change l'angle du segment sélectionné)" },
-  { keys: '← →', action: '±1 image (Shift : ±1 s)' },
-  { keys: 'Suppr', action: 'Supprime le segment sélectionné' },
+  { keys: 'Espace', action: 'Lecture' },
+  { keys: '1–4', action: 'Angle' },
+  { keys: 'C', action: 'Couper' },
+  { keys: 'Suppr', action: 'Supprimer le plan' },
+  { keys: '← →', action: 'Image par image' },
   { keys: 'Ctrl+Z', action: 'Annuler' },
-  { keys: 'Ctrl+Y', action: 'Rétablir' },
-  { keys: 'Échap', action: 'Désélectionne' }
+  { keys: 'Ctrl+Y', action: 'Rétablir' }
 ] as const;
 
 export interface KeyLike {
@@ -52,7 +53,10 @@ export function shortcutFor(e: KeyLike): (() => void) | null {
       const n = e.shiftKey && s.project ? framesPerSecond(s.project.fps) : 1;
       return () => s.step(dir * n);
     }
+    case 'KeyC':
+      return e.repeat ? () => undefined : () => void s.split();
     case 'Delete':
+    case 'Backspace':
       return () => s.removeSelected();
     case 'Escape':
       return () => s.select(null);

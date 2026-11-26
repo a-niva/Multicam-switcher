@@ -98,7 +98,7 @@ const shot = async (name) => {
 const KEYS = {
   1: ['1', 'Digit1', 49], 2: ['2', 'Digit2', 50], 3: ['3', 'Digit3', 51], 4: ['4', 'Digit4', 52],
   Space: [' ', 'Space', 32], Delete: ['Delete', 'Delete', 46], Escape: ['Escape', 'Escape', 27],
-  z: ['z', 'KeyZ', 90], y: ['y', 'KeyY', 89]
+  z: ['z', 'KeyZ', 90], y: ['y', 'KeyY', 89], c: ['c', 'KeyC', 67]
 };
 const press = async (k, modifiers = 0) => {
   const [key, code, vk] = KEYS[k];
@@ -246,6 +246,29 @@ try {
   check(await text('.header .title').then((t) => t.includes('enregistré')), 'header shows "enregistré" (autosave)');
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
   await shot('03-montage.png');
+
+  // "Couper" (C) splits the plan under the playhead; right click opens the plan menu.
+  await press('c');
+  p = await until('split saved', () => {
+    const q = savedProject();
+    return q && q.cuts.length === deleted.length + 1 ? q : null;
+  }, 5000);
+  check(true, `C splits the plan at the playhead (${deleted.length} -> ${p.cuts.length} cuts)`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp('Input.dispatchMouseEvent', { type, x: xOf(midD), y: yMontage, button: 'right', clickCount: 1 });
+  }
+  const menuText = await until('plan menu', () => text('.tl-menu'), 3000);
+  check(/Angle 1/.test(menuText) && /Couper ici/.test(menuText) && /Supprimer le plan/.test(menuText), 'right click opens the plan menu');
+  await shot('05-menu.png');
+  await press('Escape');
+  await sleep(100);
+  check((await text('.tl-menu')) === null, 'Escape closes the menu');
+  await press('z', 2);
+  p = await until('split undone', () => {
+    const q = savedProject();
+    return q && JSON.stringify(q.cuts) === JSON.stringify(deleted) ? q : null;
+  }, 5000);
+  check(true, 'Ctrl+Z removes the split');
   const finalProject = p;
   console.log(`     final cuts: ${JSON.stringify(finalProject.cuts)}`);
 

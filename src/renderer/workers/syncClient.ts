@@ -17,7 +17,7 @@ export async function computeSync(input: SyncInput): Promise<SyncOutput> {
         if (ev.data.ok) resolve(ev.data.results);
         else reject(new Error(ev.data.error));
       };
-      worker.onerror = (ev) => reject(new Error(ev.message || 'Erreur du worker de synchro.'));
+      worker.onerror = (ev) => reject(new Error(ev.message || 'Erreur pendant la synchronisation.'));
       // Structured clone (no transfer): the caller's arrays stay usable.
       worker.postMessage(input);
     });

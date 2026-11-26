@@ -85,8 +85,30 @@ button:disabled {
 /* ---------- Layout ---------- */
 .app {
   display: grid;
-  grid-template-rows: var(--header-h) 1fr var(--timeline-h);
+  grid-template-rows: var(--header-h) 1fr var(--timeline-h) auto;
   height: 100%;
+}
+kbd {
+  font: 11px var(--font-mono);
+  color: var(--text);
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--surface);
+}
+/* Shortcut reminder under the timeline: present, never loud. */
+.help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-1) var(--space-4) var(--space-2);
+  font-size: 11px;
+  color: var(--text-dim);
+  border-top: 1px solid var(--border);
+}
+.help span {
+  white-space: nowrap;
 }
 .header {
   display: flex;

@@ -5,6 +5,7 @@ import { Header } from './Header';
 import { AngleGrid, ProgramView } from './player';
 import { Timeline } from './timeline';
 import { useStore } from './store';
+import { SHORTCUTS } from './shortcuts';
 
 function droppedPaths(e: DragEvent): string[] {
   return Array.from(e.dataTransfer.files)
@@ -64,6 +65,21 @@ export function App() {
       <section className="timeline-area">
         <Timeline />
       </section>
+      <HelpLine />
     </div>
+  );
+}
+
+/** Discreet reminder of the basic shortcuts, under the timeline. */
+function HelpLine() {
+  return (
+    <footer className="help">
+      {SHORTCUTS.map((s) => (
+        <span key={s.keys}>
+          <kbd>{s.keys}</kbd> {s.action}
+        </span>
+      ))}
+      <span>Clic droit sur un plan : plus d'options</span>
+    </footer>
   );
 }

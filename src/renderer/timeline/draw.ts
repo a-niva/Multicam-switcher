@@ -105,10 +105,10 @@ function drawMontage(ctx: CanvasRenderingContext2D, m: StaticModel): void {
 
 function proxyLabel(a: Angle): string | null {
   const p = a.proxy;
-  if (p.status === 'error') return 'Erreur proxy';
+  if (p.status === 'error') return 'Vidéo indisponible';
   if (p.status === 'ready') return null;
-  if (p.status === 'running') return `Chargement ${Math.round(p.progress * 100)} %`;
-  return 'Chargement…';
+  if (p.status === 'running') return `Préparation ${Math.round(p.progress * 100)} %`;
+  return 'En attente…';
 }
 
 function drawCam(ctx: CanvasRenderingContext2D, m: StaticModel, a: Angle, index: number): void {

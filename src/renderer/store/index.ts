@@ -84,6 +84,8 @@ export interface StoreActions {
   pressAngle(angle: AngleId): void;
   /** Live cut at the playhead. False if ignored (same angle, or angle out of range -> flash). Locks sync. */
   cut(angle: AngleId): boolean;
+  /** "Couper": split the plan under `frame` (default: playhead) and select its right part. Locks sync. */
+  split(frame?: number): boolean;
   setSegmentAngle(index: number, angle: AngleId): void;
   /** Delete the selected segment (merged into the previous one). */
   removeSelected(): void;
@@ -401,6 +403,18 @@ export const useStore = create<Store>()((set, get) => {
       const cuts = edit.cutAt(p.cuts, frame, angle);
       if (cuts === p.cuts) return false;
       commit({ ...p, cuts, syncLocked: true }, { activeAngle: angle, selection: null });
+      return true;
+    },
+
+    split(at) {
+      const s = get();
+      const p = s.project;
+      if (!p) return false;
+      const f = Math.round(at ?? s.frame);
+      if (f >= selectDuration(s)) return false;
+      const cuts = edit.splitAt(p.cuts, f);
+      if (cuts === p.cuts) return false;
+      commit({ ...p, cuts, syncLocked: true }, { selection: edit.segmentIndexAt(cuts, f) });
       return true;
     },
 

@@ -188,7 +188,7 @@ export async function buildCache(
     i++;
     res = await ffmpeg(proxyArgs(media.path, media, tmp, PROXY_PROFILES[i], audioIndex), totalSec, toBar);
   }
-  if (res.code !== 0) throw failure('La création du proxy', res);
+  if (res.code !== 0) throw failure('La préparation de la vidéo', res);
   firstWorkingProfile = i;
   await rename(tmp, join(dir, PROXY));
 

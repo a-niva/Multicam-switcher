@@ -76,6 +76,21 @@ describe('store', () => {
     expect(s().project!.cuts).toEqual([{ frame: 0, angle: 1 }]);
   });
 
+  it('"Couper" splits at the playhead, selects the right part, then a key sets its angle', () => {
+    useStore.setState({ project: makeProject({ angles: 3 }) });
+    s().seek(120);
+    expect(s().split()).toBe(true);
+    expect(s().project!.cuts).toEqual([{ frame: 0, angle: 1 }, { frame: 120, angle: 1 }]);
+    expect(s().selection).toBe(1);
+    expect(s().project!.syncLocked).toBe(true);
+    expect(s().split()).toBe(false); // already a cut here
+    s().pressAngle(3);
+    expect(s().project!.cuts).toEqual([{ frame: 0, angle: 1 }, { frame: 120, angle: 3 }]);
+    s().undo();
+    s().undo();
+    expect(s().project!.cuts).toEqual([{ frame: 0, angle: 1 }]);
+  });
+
   it('autosaves after the debounce', async () => {
     useStore.setState({ project: makeProject({ name: 'Auto' }) });
     expect(s().saveState).toBe('pending');

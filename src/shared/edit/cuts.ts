@@ -5,7 +5,9 @@
 // INVARIANTS (every function returns cuts that satisfy them, given valid input):
 //   1. sorted by strictly increasing frame;
 //   2. cuts[0].frame === 0 whenever cuts is non-empty;
-//   3. no two consecutive cuts share the same angle (adjacent same-angle segments are merged);
+//   3. consecutive cuts MAY share an angle only through an explicit split (splitAt). Every other
+//      edit merges same-angle neighbours around the plan it touches (live cutting to the angle
+//      already on program is a no-op);
 //   4. all frames are integers.
 // All functions are pure: they never mutate their arguments.
 // A "segment index" is the index of the cut that opens the segment.
@@ -21,8 +23,8 @@ export interface Segment {
 
 /**
  * Restores the invariants: round, sort (stable), clamp negative frames to 0, keep the last cut
- * at any given frame, force the first cut to 0, merge same-angle neighbours. Cuts with a
- * non-finite frame are dropped.
+ * at any given frame, force the first cut to 0. Same-angle neighbours are kept (splits).
+ * Cuts with a non-finite frame are dropped.
  */
 export function normalize(cuts: Cut[]): Cut[] {
   const sorted = cuts
@@ -36,9 +38,20 @@ export function normalize(cuts: Cut[]): Cut[] {
   for (const [frame, angle] of byFrame) {
     const f = first ? 0 : frame;
     first = false;
-    if (out.length === 0 || out[out.length - 1].angle !== angle) out.push({ frame: f, angle });
+    out.push({ frame: f, angle });
   }
   return out;
+}
+
+/**
+ * Splits the segment under `frame` in two, both sides keeping its angle ("Couper").
+ * No-op (same reference) on frame <= 0, on an existing cut, on empty cuts or a non-finite frame.
+ */
+export function splitAt(cuts: Cut[], frame: number): Cut[] {
+  if (!Number.isFinite(frame) || cuts.length === 0) return cuts;
+  const f = Math.round(frame);
+  if (f <= 0 || cuts.some((c) => c.frame === f)) return cuts;
+  return normalize([...cuts, { frame: f, angle: angleAt(cuts, f)! }]);
 }
 
 /** Index of the segment containing `frame` (frames before 0 map to segment 0), or -1 if cuts is empty. */
@@ -65,16 +78,28 @@ export function cutAt(cuts: Cut[], frame: number, angle: AngleId): Cut[] {
   if (cuts.length === 0) return [{ frame: 0, angle }];
   const f = Math.max(0, Math.round(frame));
   if (angleAt(cuts, f) === angle) return cuts;
-  return normalize([...cuts, { frame: f, angle }]);
+  const out = normalize([...cuts, { frame: f, angle }]);
+  return mergeAround(out, segmentIndexAt(out, f));
 }
 
 /**
- * Changes the angle of segment `index`, merging with same-angle neighbours.
+ * Merges segment `i` with a neighbour of the same angle, on both sides. Edits merge only around
+ * the plan they touch, so a split made elsewhere with "Couper" stays in place.
+ */
+function mergeAround(cuts: Cut[], i: number): Cut[] {
+  const out = cuts.slice();
+  if (i + 1 < out.length && out[i + 1].angle === out[i].angle) out.splice(i + 1, 1);
+  if (i > 0 && i < out.length && out[i - 1].angle === out[i].angle) out.splice(i, 1);
+  return out;
+}
+
+/**
+ * Changes the angle of segment `index`, merging it with same-angle neighbours.
  * Same angle or invalid index: returns `cuts` unchanged (same reference).
  */
 export function setSegmentAngle(cuts: Cut[], index: number, angle: AngleId): Cut[] {
   if (index < 0 || index >= cuts.length || cuts[index].angle === angle) return cuts;
-  return normalize(cuts.map((c, i) => (i === index ? { ...c, angle } : c)));
+  return mergeAround(cuts.map((c, i) => (i === index ? { ...c, angle } : c)), index);
 }
 
 /**
@@ -83,8 +108,8 @@ export function setSegmentAngle(cuts: Cut[], index: number, angle: AngleId): Cut
  */
 export function removeSegment(cuts: Cut[], index: number): Cut[] {
   if (index < 0 || index >= cuts.length || cuts.length === 1) return cuts;
-  if (index === 0) return normalize(cuts.slice(1));
-  return normalize(cuts.filter((_, i) => i !== index));
+  if (index === 0) return mergeAround(normalize(cuts.slice(1)), 0);
+  return mergeAround(cuts.filter((_, i) => i !== index), index - 1);
 }
 
 /**

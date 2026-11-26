@@ -29,7 +29,7 @@ function Tile({ id }: { id: AngleId }) {
 
   const { proxy } = angle;
   const src = proxy.status === 'ready' && proxy.videoPath ? toMediaUrl(proxy.videoPath) : null;
-  const error = proxy.status === 'error' ? (proxy.error ?? 'Proxy impossible à créer.') : src ? videoError : null;
+  const error = proxy.status === 'error' ? (proxy.error ?? 'Préparation de la vidéo impossible.') : src ? videoError : null;
   const relocate = proxy.status === 'error' && proxy.errorKind === 'missing';
 
   const act = (e: MouseEvent) => {
@@ -54,7 +54,7 @@ function Tile({ id }: { id: AngleId }) {
           muted
           playsInline
           disablePictureInPicture
-          onError={() => setVideoError('Lecture du proxy impossible.')}
+          onError={() => setVideoError('Lecture de la vidéo impossible.')}
           onLoadedData={() => setVideoError(null)}
         />
       )}
@@ -62,12 +62,12 @@ function Tile({ id }: { id: AngleId }) {
       {error ? (
         <div className="status">
           <span className="danger">{error}</span>
-          <button onClick={act}>{relocate ? 'Relocaliser' : 'Réessayer'}</button>
+          <button onClick={act}>{relocate ? 'Retrouver le fichier' : 'Réessayer'}</button>
         </div>
       ) : (
         !src && (
           <div className="status dim">
-            <span>proxy {Math.round(proxy.progress * 100)} %</span>
+            <span>Préparation {Math.round(proxy.progress * 100)} %</span>
             <div className="bar">
               <div style={{ width: `${Math.round(proxy.progress * 100)}%` }} />
             </div>

@@ -11,6 +11,7 @@ import {
   removeSegment,
   segmentIndexAt,
   setSegmentAngle,
+  splitAt,
   toSegments
 } from './cuts';
 
@@ -23,17 +24,14 @@ function expectValid(cuts: Cut[]): void {
   expect(cuts[0].frame).toBe(0);
   for (let i = 0; i < cuts.length; i++) {
     expect(Number.isInteger(cuts[i].frame)).toBe(true);
-    if (i > 0) {
-      expect(cuts[i].frame).toBeGreaterThan(cuts[i - 1].frame);
-      expect(cuts[i].angle).not.toBe(cuts[i - 1].angle);
-    }
+    if (i > 0) expect(cuts[i].frame).toBeGreaterThan(cuts[i - 1].frame);
   }
 }
 
 describe('normalize', () => {
-  it('rounds, sorts, forces the first cut to 0 and merges same-angle neighbours', () => {
+  it('rounds, sorts, forces the first cut to 0 and keeps same-angle neighbours (splits)', () => {
     const out = normalize([c(200.4, 2), c(50, 1), c(120, 1), c(99.6, 3), c(300, 2)]);
-    expect(out).toEqual([c(0, 1), c(100, 3), c(120, 1), c(200, 2)]);
+    expect(out).toEqual([c(0, 1), c(100, 3), c(120, 1), c(200, 2), c(300, 2)]);
     expectValid(out);
   });
 
@@ -181,5 +179,33 @@ describe('projectDurationFrames / isAngleAvailable', () => {
     expect(isAngleAvailable(p, 2, 536)).toBe(true);
     expect(isAngleAvailable(p, 2, 537)).toBe(false);
     expect(isAngleAvailable(p, 4, 100)).toBe(false); // absent angle
+  });
+});
+
+describe('splitAt (Couper)', () => {
+  it('splits the plan under the frame, both sides keep the angle', () => {
+    const out = splitAt(base, 150);
+    expect(out).toEqual([c(0, 1), c(100, 2), c(150, 2), c(200, 3), c(300, 2)]);
+    expectValid(out);
+  });
+
+  it('is a no-op at 0, on an existing cut, on empty cuts or a bad frame', () => {
+    expect(splitAt(base, 0)).toBe(base);
+    expect(splitAt(base, 200)).toBe(base);
+    expect(splitAt([], 10)).toEqual([]);
+    expect(splitAt(base, NaN)).toBe(base);
+  });
+
+  it('then a new angle on one side keeps the split; back to the same angle merges it', () => {
+    const split = splitAt(base, 150);
+    const changed = setSegmentAngle(split, 2, 4);
+    expect(changed).toEqual([c(0, 1), c(100, 2), c(150, 4), c(200, 3), c(300, 2)]);
+    expect(setSegmentAngle(changed, 2, 2)).toEqual(base);
+  });
+
+  it('a split elsewhere survives edits on other plans', () => {
+    const split = splitAt(base, 350); // [.., 300:2, 350:2]
+    expect(setSegmentAngle(split, 0, 4)).toEqual([c(0, 4), c(100, 2), c(200, 3), c(300, 2), c(350, 2)]);
+    expect(removeSegment(split, 1)).toEqual([c(0, 1), c(200, 3), c(300, 2), c(350, 2)]);
   });
 });

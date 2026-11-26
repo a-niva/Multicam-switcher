@@ -2,10 +2,10 @@
 // next to two stacked canvases: the static layer (ruler, montage, camera tracks) and the
 // overlay (playhead). Redraws are batched on requestAnimationFrame; while playing only the
 // overlay is redrawn (unless the view has to follow the playhead).
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { AngleId } from '../../shared/types';
 import { framesToTimecode } from '../../shared/time';
-import { segmentIndexAt } from '../../shared/edit/cuts';
+import { segmentIndexAt, toSegments } from '../../shared/edit/cuts';
 import { SYNC_CONFIDENCE_THRESHOLD } from '../../shared/sync/correlate';
 import { selectDuration, useStore, type Store } from '../store';
 import { drawPlayhead, drawStatic, rowAt, rowTop, MONTAGE_H, TRACK_H } from './draw';
@@ -43,9 +43,33 @@ export function Timeline() {
   const frame = useStore((s) => s.frame);
   const playing = useStore((s) => s.playing);
   const syncing = useStore((s) => s.syncing);
-  const { togglePlay, lockSync, unlockSync, nudge, runAutoSync } = useStore.getState();
+  const selection = useStore((s) => s.selection);
+  const canUndo = useStore((s) => s.past.length > 0);
+  const canRedo = useStore((s) => s.future.length > 0);
+  const { togglePlay, lockSync, unlockSync, nudge, runAutoSync, split, removeSelected, undo, redo } = useStore.getState();
   const hasProject = project !== null;
   const [lockHint, setLockHint] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; index: number; frame: number } | null>(null);
+
+  // The plan menu closes on any click outside it, Escape, scroll or window blur.
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onDown = (e: Event) => {
+      if (!(e.target as HTMLElement).closest?.('.tl-menu')) close();
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('wheel', close);
+    window.addEventListener('blur', close);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('wheel', close);
+      window.removeEventListener('blur', close);
+    };
+  }, [menu]);
 
   const areaRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement>(null);
@@ -257,14 +281,48 @@ export function Timeline() {
     drag.current = null;
   };
 
+  // Right click on a plan: select it and open its menu.
+  const onContextMenu = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const v = view.current;
+    const s = useStore.getState();
+    if (!v || !s.project) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const row = rowAt(e.clientY - r.top, s.project.angles);
+    const f = xToFrame(e.clientX - r.left, v);
+    if (row?.kind !== 'montage' || f < 0 || f >= selectDuration(s)) return;
+    const index = segmentIndexAt(s.project.cuts, f);
+    s.select(index);
+    setMenu({ x: e.clientX, y: e.clientY, index, frame: f });
+  };
+
+  const noFocus = (e: ReactMouseEvent) => e.preventDefault();
   const locked = project.syncLocked;
+  const segments = menu ? toSegments(project.cuts, selectDuration(useStore.getState())) : [];
+  const menuSeg = menu ? segments.find((sg) => sg.index === menu.index) : undefined;
   return (
     <div className="tl">
       <div className="tl-bar">
-        <button className="tl-play" onMouseDown={(e) => e.preventDefault()} onClick={togglePlay}>
+        <button className="tl-play" onMouseDown={noFocus} onClick={togglePlay} title={playing ? 'Pause (Espace)' : 'Lecture (Espace)'}>
           {playing ? '❚❚' : '▶'}
         </button>
         <span className="mono tl-tc">{framesToTimecode(frame, project.fps)}</span>
+        <span className="tl-group">
+          <button onMouseDown={noFocus} onClick={() => split()} title="Couper le plan à la tête de lecture (C)">
+            Couper
+          </button>
+          <button onMouseDown={noFocus} onClick={removeSelected} disabled={selection === null || project.cuts.length < 2} title="Supprimer le plan sélectionné (Suppr)">
+            Supprimer
+          </button>
+        </span>
+        <span className="tl-group">
+          <button onMouseDown={noFocus} onClick={undo} disabled={!canUndo} title="Annuler (Ctrl+Z)">
+            Annuler
+          </button>
+          <button onMouseDown={noFocus} onClick={redo} disabled={!canRedo} title="Rétablir (Ctrl+Y)">
+            Rétablir
+          </button>
+        </span>
         <button
           className={`tl-lock${locked ? ' on' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
@@ -334,6 +392,7 @@ export function Timeline() {
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
+            onContextMenu={onContextMenu}
           />
           {project.angles.map((a, i) =>
             a.syncConfidence !== undefined && a.syncConfidence < SYNC_CONFIDENCE_THRESHOLD ? (
@@ -344,6 +403,56 @@ export function Timeline() {
           )}
         </div>
       </div>
+      {menu && menuSeg && (
+        <div className="tl-menu" role="menu" style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>
+          {project.angles.map((a) => {
+            const covers = a.offsetFrames < menuSeg.end && a.offsetFrames + a.media.durationFrames > menuSeg.start;
+            const current = a.id === menuSeg.angle;
+            return (
+              <button
+                key={a.id}
+                role="menuitem"
+                data-angle={a.id}
+                className={current ? 'current' : undefined}
+                disabled={!covers}
+                title={covers ? undefined : "Cet angle ne filme pas pendant ce plan"}
+                onClick={() => {
+                  useStore.getState().setSegmentAngle(menu.index, a.id);
+                  setMenu(null);
+                }}
+              >
+                <span className="tl-swatch" />
+                Angle {a.id}
+                <span className="dim">Cam {LETTERS[a.id - 1]}</span>
+                <kbd>{a.id}</kbd>
+              </button>
+            );
+          })}
+          <hr />
+          <button
+            role="menuitem"
+            onClick={() => {
+              split(menu.frame);
+              setMenu(null);
+            }}
+          >
+            Couper ici
+            <kbd>C</kbd>
+          </button>
+          <button
+            role="menuitem"
+            disabled={project.cuts.length < 2}
+            onClick={() => {
+              useStore.getState().select(menu.index);
+              removeSelected();
+              setMenu(null);
+            }}
+          >
+            Supprimer le plan
+            <kbd>Suppr</kbd>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
