@@ -1,8 +1,8 @@
 """Round-trip test with a running Resolve: build the plan, read it back, compare, print PASS/FAIL.
 
-    py -3.13 resolve-bridge/roundtrip.py <plan.json> [--out-dir <dir>] [--keep]
+    py -3.13 resolve-bridge/roundtrip.py <plan.json> [--out-dir <dir>] [--keep] [--prefix MCRoundtrip]
 
-The test project is named MCRoundtrip_<plan>_<timestamp> and is closed then deleted at the end
+The test project is named <prefix>_<plan>_<timestamp> and is closed then deleted at the end
 (unless --keep). No other project is touched.
 """
 import argparse
@@ -22,10 +22,11 @@ def main():
     ap.add_argument("plan")
     ap.add_argument("--out-dir", default=os.path.join(tempfile.gettempdir(), "mcam_roundtrip"))
     ap.add_argument("--keep", action="store_true", help="keep the test project in Resolve")
+    ap.add_argument("--prefix", default=PREFIX, help="test project name prefix (default MCRoundtrip)")
     a = ap.parse_args()
     state, ok = {}, False
     try:
-        done = run(a.plan, a.out_dir, PREFIX, state)
+        done = run(a.plan, a.out_dir, a.prefix, state)
         ok = True
     except BuildError as e:
         print("ERROR:", e)
@@ -35,7 +36,7 @@ def main():
         print("drp:", done["drp"], os.path.getsize(done["drp"]))
     print("ROUNDTRIP:", "PASS" if ok else "FAIL")
     name = state.get("project")
-    if name and name.startswith(PREFIX + "_") and not a.keep:
+    if name and name.startswith(a.prefix + "_") and not a.keep:
         pm = state["pm"]
         print("CloseProject ->", pm.CloseProject(state["proj"]), " DeleteProject ->", pm.DeleteProject(name))
     sys.exit(0 if ok else 1)

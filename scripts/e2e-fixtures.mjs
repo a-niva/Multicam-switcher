@@ -2,12 +2,17 @@
 // Not part of `npm run check` (it runs ffmpeg, Electron and optionally Resolve).
 //
 //   npm run build
-//   node scripts/e2e-fixtures.mjs [--export] [--shots docs/screens] [--exe "<portable>\Multicam Switcher.exe"]
+//   node scripts/e2e-fixtures.mjs [--multi] [--export] [--shots docs/screens] [--exe "<portable>\Multicam Switcher.exe"]
+//                                 [--port 9541] [--prefix MCTestI]
+//
+// Default scenario: the 4 "simple" fixtures (one clip per camera) dropped as files.
+// --multi: the 4 camera folders of fixtures/media/multi dropped as folders (camera 2 = two clips
+// with a hole): grouping into 4 cameras, exact sync of both clips of camera 2, cuts around the hole.
 //
 // Uses a temporary --user-data-dir and MULTICAM_DATA_DIR (nothing written to %APPDATA% or
 // %LOCALAPPDATA%). With --export it clicks "Exporter vers Resolve" (Resolve projects are named
-// MCTestI_*), checks the plan against the app, and leaves fixtures/media/Multicam_Export in place
-// for roundtrip.py (delete it afterwards).
+// <prefix>_*, default MCTestI, MCMulti with --multi), checks the plan against the app, and leaves
+// the Multicam_Export folder next to the first clip of camera 1 for roundtrip.py (delete it afterwards).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,12 +21,18 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 9533;
 const args = process.argv.slice(2);
+const opt = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
+const multi = args.includes('--multi');
+const PORT = Number(opt('--port', '9541'));
+const PREFIX = opt('--prefix', multi ? 'MCMulti' : 'MCTestI');
 const doExport = args.includes('--export');
-const shotsDir = args.includes('--shots') ? resolve(ROOT, args[args.indexOf('--shots') + 1]) : null;
-const expected = JSON.parse(readFileSync(join(ROOT, 'fixtures', 'expected.json'), 'utf8').replace(/^﻿/, ''));
-const files = expected.angles.map((a) => join(ROOT, a.file));
+const shotsDir = args.includes('--shots') ? resolve(ROOT, opt('--shots')) : null;
+const readJson = (name) => JSON.parse(readFileSync(join(ROOT, 'fixtures', name), 'utf8').replace(/^﻿/, ''));
+const expected = readJson(multi ? 'expected-multi.json' : 'expected.json');
+const files = multi ? expected.folders.map((f) => join(ROOT, f)) : expected.angles.map((a) => join(ROOT, a.file));
+const clipsOf = (p) => p.angles.flatMap((a) => a.clips);
+const clipAt = (angle, f) => angle?.clips.find((c) => f >= c.offsetFrames && f < c.offsetFrames + c.media.durationFrames) ?? null;
 
 const tmp = mkdtempSync(join(tmpdir(), 'mcam-e2e-'));
 const dataDir = join(tmp, 'data');
@@ -38,7 +49,7 @@ const exe = args.includes('--exe') ? resolve(args[args.indexOf('--exe') + 1]) : 
 const electron = exe ?? join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 const appArgs = [...(exe ? [] : [ROOT]), `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(tmp, 'ud')}`];
 const app = spawn(electron, appArgs, {
-  env: { ...process.env, MULTICAM_DATA_DIR: dataDir, MULTICAM_RESOLVE_PREFIX: 'MCTestI', ELECTRON_RENDERER_URL: '' },
+  env: { ...process.env, MULTICAM_DATA_DIR: dataDir, MULTICAM_RESOLVE_PREFIX: PREFIX, ELECTRON_RENDERER_URL: '' },
   stdio: ['ignore', 'pipe', 'pipe']
 });
 app.stderr.on('data', (d) => process.env.E2E_VERBOSE && process.stderr.write(d));
@@ -126,19 +137,81 @@ const savedProject = () => {
   }
 };
 
+const EMPTY_LABEL = "Déposez vos vidéos (jusqu'à 4 caméras, plusieurs clips par caméra)";
+
+/** Drop paths (files or folders) on the window, like a drag from the Explorer. */
+const drop = async (paths, x = 800, y = 500) => {
+  const data = { items: [], files: paths, dragOperationsMask: 1 };
+  for (const type of ['dragEnter', 'dragOver', 'drop']) {
+    await cdp('Input.dispatchDragEvent', { type, x, y, data, modifiers: 0 });
+  }
+};
+
+/** Export through the header button; returns { status, exportDir, planJson, planPath }. */
+const exportAndRead = async (exportDir) => {
+  const btn = await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText === 'Exporter vers Resolve');
+    const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await click(btn.x, btn.y);
+  const e0 = Date.now();
+  const status = await until('export done', async () => {
+    const t = await text('.header .export');
+    return t && !t.startsWith('Exporter') && (t.includes('Ouvrir le dossier') || t.includes('impossible')) ? t : null;
+  }, 11 * 60 * 1000, 1000);
+  console.log(`     export (${((Date.now() - e0) / 1000).toFixed(1)} s): ${status}`);
+  check(/créé et vérifié/.test(status), 'Resolve project created and verified by the bridge');
+  const planFile = readdirSync(exportDir).find((n) => n.endsWith('.plan.json'));
+  check(!!planFile && readdirSync(exportDir).some((n) => n.endsWith('.otio')), `plan.json + .otio in ${exportDir}`);
+  check(readdirSync(exportDir).some((n) => n.endsWith('.drp')), '.drp exported');
+  const planPath = join(exportDir, planFile);
+  return { status, planJson: JSON.parse(readFileSync(planPath, 'utf8')), planPath };
+};
+
+/** Frame by frame: the plan's V5 shows what the app shows (same clip, same source frame, holes empty). */
+const planMatchesApp = (pr, planJson) => {
+  const shift = -Math.min(...clipsOf(pr).map((c) => c.offsetFrames));
+  const v5 = planJson.tracks.find((t) => t.kind === 'video' && t.index === 5).items;
+  let mismatches = 0;
+  const appDur = Math.max(...clipsOf(pr).map((c) => c.offsetFrames + c.media.durationFrames));
+  for (let f = 0; f < appDur; f++) {
+    const ang = pr.cuts[segAt(pr.cuts, f)].angle;
+    const clip = clipAt(pr.angles.find((x) => x.id === ang), f);
+    const it = v5.find((i) => i.recIn <= f + shift && f + shift < i.recIn + i.srcOut - i.srcIn);
+    const ok = !clip ? !it : it && planJson.sources[it.source].id === clip.id && it.srcIn + f + shift - it.recIn === f - clip.offsetFrames;
+    if (!ok) mismatches++;
+  }
+  check(mismatches === 0, `plan V5 == app montage frame by frame (${appDur} frames, ${v5.length} items)`);
+  for (const a of pr.angles) {
+    const vk = planJson.tracks.find((t) => t.kind === 'video' && t.index === a.id).items;
+    const got = vk.map((i) => `${planJson.sources[i.source].id}@${i.recIn}+${i.srcOut}`);
+    const want = a.clips.map((c) => `${c.id}@${c.offsetFrames + shift}+${c.media.durationFrames}`);
+    check(JSON.stringify(got) === JSON.stringify(want), `V${a.id}: ${got.join(' ')}`);
+  }
+};
+const segAt = (cuts, f) => cuts.reduce((idx, c, i) => (c.frame <= f ? i : idx), 0);
+
 try {
   await cdp('Page.enable');
   await cdp('Runtime.enable');
   await until('app rendered', () => text('.drop-label'));
+  check((await text('.drop-label')) === EMPTY_LABEL, 'empty state: whole window is a drop zone');
+  await shot(multi ? '06-multi-vide.png' : '01-vide.png');
+  if (multi) await multiScenario();
+  else await simpleScenario();
+} catch (e) {
+  failures++;
+  console.log('FAIL', e.message);
+  await shot('error.png').catch(() => undefined);
+} finally {
+  ws.close();
+  app.kill();
+  console.log(`DATA ${dataDir}`);
+  console.log(failures === 0 ? 'E2E: PASS' : `E2E: FAIL (${failures})`);
+  process.exit(failures === 0 ? 0 : 1);
+}
 
+async function simpleScenario() {
   // ---------- a. empty -> drop the 4 fixtures -> proxies -> auto sync ----------
-  check((await text('.drop-label')) === 'Déposez 1 à 4 vidéos', 'empty state: whole window is a drop zone');
-  await shot('01-vide.png');
-
-  const data = { items: [], files, dragOperationsMask: 1 };
-  for (const type of ['dragEnter', 'dragOver', 'drop']) {
-    await cdp('Input.dispatchDragEvent', { type, x: 800, y: 500, data, modifiers: 0 });
-  }
+  await drop(files);
   await until('4 tiles', async () => (await evaluate(`document.querySelectorAll('.tile.has-angle').length`)) === 4, 30000);
   check(true, 'drop: 4 angles created right after the probe');
   await sleep(700);
@@ -149,20 +222,20 @@ try {
     'proxies + sync',
     () => {
       const p = savedProject();
-      return p && p.angles.length === 4 && p.angles.every((a) => a.proxy.status === 'ready') &&
-        p.angles.filter((a) => a.id !== 1).every((a) => a.syncConfidence !== undefined) ? p : null;
+      return p && p.angles.length === 4 && clipsOf(p).every((c) => c.proxy.status === 'ready') &&
+        p.angles.filter((a) => a.id !== 1).every((a) => a.clips[0].syncConfidence !== undefined) ? p : null;
     },
     300000,
     500
   );
   console.log(`     proxies + sync in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  const offsets = synced.angles.map((a) => a.offsetFrames);
+  check(synced.version === 2 && synced.angles.every((a) => a.clips.length === 1), '4 files in one folder, 4 camera models: 4 cameras of one clip');
+  const offsets = synced.angles.map((a) => a.clips[0].offsetFrames);
   const want = expected.angles.map((a) => a.offsetFramesNormalized);
   check(JSON.stringify(offsets) === JSON.stringify(want), `offsets ${JSON.stringify(offsets)} == expected ${JSON.stringify(want)}`);
-  const conf = synced.angles.filter((a) => a.id !== 1).map((a) => +a.syncConfidence.toFixed(2));
-  check(conf.every((c) => c >= 2), `confidence ${JSON.stringify(conf)} >= threshold 2`);
+  const conf = synced.angles.filter((a) => a.id !== 1).map((a) => +a.clips[0].syncConfidence.toFixed(2));
+  check(conf.every((c) => c >= 2), `confidence ${JSON.stringify(conf)} >= threshold 2 (no "synchro incertaine")`);
   check(!synced.syncLocked, 'sync unlocked before the first cut');
-  check((await evaluate(`document.querySelectorAll('.tl-uncertain').length`)) === 0, 'no "synchro incertaine"');
   check(synced.cuts.length === 1 && synced.cuts[0].angle === 3, `montage opens on angle 3 (filming at 0): ${JSON.stringify(synced.cuts)}`);
   await until('videos ready', () => evaluate(`[...document.querySelectorAll('.tile video')].every(v => v.readyState >= 2)`), 30000);
 
@@ -203,7 +276,6 @@ try {
   const dur = expected.timelineFrames;
   const xOf = (f) => area.x + ((f + 0.5) * area.w) / dur;
   const yMontage = area.y + 41;
-  const segAt = (cuts, f) => cuts.reduce((idx, c, i) => (c.frame <= f ? i : idx), 0);
   const c1 = afterCuts.cuts;
   // Change the angle of the 6th segment (angle 2, after the 3 cut) to 1.
   const segA = c1.findIndex((c, i) => i > 0 && c.angle === 2 && c1[i - 1].angle === 3);
@@ -283,60 +355,127 @@ try {
   const reopened = savedProject();
   check(
     JSON.stringify(reopened.cuts) === JSON.stringify(finalProject.cuts) &&
-      JSON.stringify(reopened.angles.map((a) => a.offsetFrames)) === JSON.stringify(want) &&
+      JSON.stringify(reopened.angles.map((a) => a.clips[0].offsetFrames)) === JSON.stringify(want) &&
       (await evaluate("document.querySelector('.tl-lock')?.classList.contains('on') ?? false")),
     '"Rouvrir le dernier projet" restores cuts, offsets and lock'
   );
 
   // ---------- c. export ----------
   if (doExport) {
-    const btn = await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText === 'Exporter vers Resolve');
-      const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-    await click(btn.x, btn.y);
-    const e0 = Date.now();
-    const status = await until('export done', async () => {
-      const t = await text('.header .export');
-      return t && !t.startsWith('Exporter') && (t.includes('Ouvrir le dossier') || t.includes('impossible')) ? t : null;
-    }, 11 * 60 * 1000, 1000);
-    console.log(`     export (${((Date.now() - e0) / 1000).toFixed(1)} s): ${status}`);
-    check(/créé et vérifié/.test(status), 'Resolve project created and verified by the bridge');
+    const { planJson, planPath } = await exportAndRead(join(dirname(files[0]), 'Multicam_Export'));
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
     await shot('04-export.png');
-
-    const exportDir = join(dirname(files[0]), 'Multicam_Export');
-    const planFile = readdirSync(exportDir).find((n) => n.endsWith('.plan.json'));
-    check(!!planFile && readdirSync(exportDir).some((n) => n.endsWith('.otio')), `plan.json + .otio in ${exportDir}`);
-    check(readdirSync(exportDir).some((n) => n.endsWith('.drp')), '.drp exported');
-    const planJson = JSON.parse(readFileSync(join(exportDir, planFile), 'utf8'));
-    // Frame by frame: the plan's V5 shows what the app shows.
-    const pr = finalProject;
-    const shift = -Math.min(...pr.angles.map((a) => a.offsetFrames));
-    const v5 = planJson.tracks.find((t) => t.kind === 'video' && t.index === 5).items;
-    let mismatches = 0;
-    const appDur = Math.max(...pr.angles.map((a) => a.offsetFrames + a.media.durationFrames));
-    for (let f = 0; f < appDur; f++) {
-      const ang = pr.cuts[segAt(pr.cuts, f)].angle;
-      const a = pr.angles.find((x) => x.id === ang);
-      const src = f - a.offsetFrames;
-      const it = v5.find((i) => i.recIn <= f + shift && f + shift < i.recIn + i.srcOut - i.srcIn);
-      const ok = src < 0 || src >= a.media.durationFrames ? !it : it && it.angle === ang && it.srcIn + f + shift - it.recIn === src;
-      if (!ok) mismatches++;
-    }
-    check(mismatches === 0, `plan V5 == app montage frame by frame (${appDur} frames, ${v5.length} items)`);
-    for (const a of pr.angles) {
-      const vk = planJson.tracks.find((t) => t.kind === 'video' && t.index === a.id).items[0];
-      check(vk.recIn === a.offsetFrames + shift && vk.srcOut === a.media.durationFrames, `V${a.id} at ${vk.recIn} (app offset ${a.offsetFrames})`);
-    }
-    console.log(`PLAN ${join(exportDir, planFile)}`);
+    planMatchesApp(finalProject, planJson);
+    console.log(`PLAN ${planPath}`);
   }
-} catch (e) {
-  failures++;
-  console.log('FAIL', e.message);
-  await shot('error.png').catch(() => undefined);
-} finally {
-  ws.close();
-  app.kill();
-  console.log(`DATA ${dataDir}`);
-  console.log(failures === 0 ? 'E2E: PASS' : `E2E: FAIL (${failures})`);
-  process.exit(failures === 0 ? 0 : 1);
+}
+
+async function multiScenario() {
+  // ---------- a. drop the 4 camera folders -> 4 cameras, 5 clips -> clip-by-clip sync ----------
+  await drop(files);
+  await until('4 cameras', async () => (await evaluate(`document.querySelectorAll('.tile.has-angle').length`)) === 4, 60000);
+  check(true, 'drop of 4 folders: 4 camera tiles');
+  const t0 = Date.now();
+  const synced = await until(
+    'proxies + sync',
+    () => {
+      const p = savedProject();
+      if (!p || clipsOf(p).length !== expected.clips.length) return null;
+      if (!clipsOf(p).every((c) => c.proxy.status === 'ready')) return null;
+      // After the sync only the reference clip has no confidence.
+      return clipsOf(p).filter((c) => c.syncConfidence === undefined).length === 1 ? p : null;
+    },
+    300000,
+    500
+  );
+  console.log(`     proxies + sync in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  const rel = (path) => path.slice(ROOT.length + 1).replace(/\\/g, '/');
+  const layout = synced.angles.map((a) => `${a.id}: ${a.clips.map((c) => rel(c.media.path)).join(', ')}`);
+  const wantLayout = [1, 2, 3, 4].map((id) => `${id}: ${expected.clips.filter((c) => c.angle === id).map((c) => c.file).join(', ')}`);
+  check(JSON.stringify(layout) === JSON.stringify(wantLayout), `grouped by folder into 4 cameras: ${layout.join(' | ')}`);
+  for (const e of expected.clips) {
+    const c = clipsOf(synced).find((x) => rel(x.media.path) === e.file);
+    check(c && c.offsetFrames === e.offsetFramesNormalized, `${e.file} at ${c?.offsetFrames} == expected ${e.offsetFramesNormalized}`);
+  }
+  const conf = clipsOf(synced).filter((c) => c.syncConfidence !== undefined).map((c) => +c.syncConfidence.toFixed(2));
+  check(conf.every((c) => c >= 2), `confidence ${JSON.stringify(conf)} >= threshold 2 (no "synchro incertaine")`);
+  check(synced.cuts.length === 1 && synced.cuts[0].angle === 3, `montage opens on camera 3 (filming at 0): ${JSON.stringify(synced.cuts)}`);
+  check(/^multi_/.test(synced.name), `project named after the folder of the cameras: ${synced.name}`);
+  await until('videos ready', () => evaluate(`[...document.querySelectorAll('.tile video')].every(v => v.readyState >= 2)`), 30000);
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await shot('07-multi-synchro.png');
+
+  // ---------- b. cuts at the playhead around the hole of camera 2 ----------
+  const area = await rectOf('.tl-area');
+  const dur = expected.timelineFrames;
+  const xOf = (f) => area.x + ((f + 0.5) * area.w) / dur;
+  const tcOf = (f) => {
+    const b = expected.fps.num / expected.fps.den;
+    const p2 = (n) => String(n).padStart(2, '0');
+    return `${p2(Math.floor(f / b / 3600))}:${p2(Math.floor(f / b / 60) % 60)}:${p2(Math.floor(f / b) % 60)}:${p2(f % b)}`;
+  };
+  const seekTo = async (f) => {
+    await click(xOf(f), area.y + 10); // ruler
+    await until(`playhead at ${f}`, async () => (await text('.tl-tc')) === tcOf(f), 3000, 50);
+  };
+  const tileSrc = () => evaluate(`document.querySelector('.tile[data-angle="2"] video')?.src ?? null`);
+  const cuts = [[150, 1], [250, 2], [370, 4], [460, 2], [560, 1], [640, 4]];
+  let srcA = null;
+  let srcB = null;
+  for (const [f, k] of cuts) {
+    await seekTo(f);
+    await press(k);
+    await sleep(80);
+    if (f === 250) srcA = await tileSrc();
+    if (f === 460) srcB = await tileSrc();
+  }
+  check(srcA && srcB && srcA !== srcB, 'tile 2 switches its video to the clip under the playhead');
+  let p = await until('cuts saved', () => {
+    const q = savedProject();
+    return q && q.cuts.length === cuts.length + 1 ? q : null;
+  }, 5000);
+  console.log(`     cuts: ${JSON.stringify(p.cuts)}`);
+  check(p.syncLocked, 'lock on after the first cut');
+  await seekTo(400); // inside the hole of camera 2
+  check(await evaluate(`document.querySelector('.tile[data-angle="2"]')?.classList.contains('off') ?? false`), 'tile 2 is black in the hole');
+  await press(2);
+  await sleep(300);
+  check(JSON.stringify(savedProject().cuts) === JSON.stringify(p.cuts), 'key 2 refused in the hole (no cut)');
+
+  // Right click on a clip of camera 2: the clip menu.
+  const yCam = (i) => area.y + 80 + 44 * i; // rowTop(i) + TRACK_H / 2
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp('Input.dispatchMouseEvent', { type, x: xOf(250), y: yCam(1), button: 'right', clickCount: 1 });
+  }
+  const menuText = await until('clip menu', () => text('.tl-menu'), 3000);
+  check(/C0001\.mp4/.test(menuText) && /Déplacer vers la caméra 1/.test(menuText) && /Retirer ce clip/.test(menuText), 'right click on a clip opens the clip menu');
+  await shot('08-multi-menu.png');
+  await press('Escape');
+  await sleep(100);
+  check((await text('.tl-menu')) === null, 'Escape closes the menu');
+  const finalProject = savedProject();
+
+  // ---------- c. reopen ----------
+  await cdp('Page.reload');
+  await until('empty state after reload', () => text('.drop-label'), 20000);
+  const link = await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText === 'Rouvrir le dernier projet');
+    const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await click(link.x, link.y);
+  await until('reopened', async () => (await evaluate(`document.querySelectorAll('.tile video').length`)) === 4, 20000);
+  await sleep(1500);
+  const reopened = savedProject();
+  const shape = (q) => JSON.stringify(q.angles.map((a) => a.clips.map((c) => [c.id, c.offsetFrames])));
+  check(shape(reopened) === shape(finalProject) && JSON.stringify(reopened.cuts) === JSON.stringify(finalProject.cuts),
+    '"Rouvrir le dernier projet" restores cameras, clips, offsets and cuts');
+
+  // ---------- d. export ----------
+  if (doExport) {
+    const cam1 = finalProject.angles.find((a) => a.id === 1).clips[0].media.path;
+    const { planJson, planPath } = await exportAndRead(join(dirname(cam1), 'Multicam_Export'));
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+    await shot('09-multi-export.png');
+    check(planJson.sources.length === expected.clips.length, `plan: one source per clip (${planJson.sources.length})`);
+    planMatchesApp(finalProject, planJson);
+    console.log(`PLAN ${planPath}`);
+  }
 }
