@@ -1,26 +1,211 @@
-// export:* channels. TODO lot E: write <name>.plan.json + <name>.otio into
-// <folder of angle 1>\Multicam_Export\, install Multicam_Import.py, launch it the way
-// docs/DECISIONS.md says, report progress via 'export:progress' (PLAN §9).
-// Lot E edits only this file and new files under src/main/resolve/ (+ resolve-bridge/).
-//
-// The mock only computes the folder, emits fake progress and returns the instruction.
+// export:* channels (lot E, PLAN §9, docs/DECISIONS.md).
+// Writes <name>.plan.json + <name>.otio into <folder of angle 1>\Multicam_Export\, then runs
+// `py -3.13 resolve-bridge/multicam_build.py --plan ... --out-dir ...` (external scripting,
+// Python 3.13 only) and relays its JSON-lines progress as 'export:progress'.
 
+import { spawn as nodeSpawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { InvokeHandlers, MainContext } from '../../shared/ipc';
+import { createInterface } from 'node:readline';
+import { toOtio } from '../../shared/export/otio';
+import type { ExportResult, InvokeHandlers, MainContext } from '../../shared/ipc';
+import type { TimelinePlan } from '../../shared/types';
 
-export function createResolveHandlers(ctx: MainContext): InvokeHandlers<'export:resolve'> {
+export const RESOLVE_SCRIPT_API = join(
+  process.env.PROGRAMDATA ?? 'C:\\ProgramData',
+  'Blackmagic Design\\DaVinci Resolve\\Support\\Developer\\Scripting'
+);
+export const RESOLVE_SCRIPT_LIB = 'C:\\Program Files\\Blackmagic Design\\DaVinci Resolve\\fusionscript.dll';
+const TIMEOUT_MS = 10 * 60 * 1000;
+const ACCESS_VIOLATION = [-1073741819, 3221225477];
+
+export type BridgeEvent =
+  | { kind: 'step'; step: string; progress: number }
+  | { kind: 'error'; error: string }
+  | { kind: 'done'; done: { project: string; timeline?: string; drp?: string | null; items?: number } };
+
+type SpawnFn = typeof nodeSpawn;
+
+export interface ResolveDeps {
+  spawn?: SpawnFn;
+  scriptPath?: string;
+}
+
+/** Same rules as safe_name() in multicam_build.py. */
+export function exportBaseName(name: string): string {
+  const s = name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').replace(/^[ .]+|[ .]+$/g, '');
+  return s || 'Projet';
+}
+
+export function exportFolder(plan: TimelinePlan): string {
+  const first = plan.sources.find((s) => s.angle === 1) ?? plan.sources[0];
+  if (!first) throw new Error('Aucun angle à exporter.');
+  return join(dirname(first.path), 'Multicam_Export');
+}
+
+export function buildCommand(
+  scriptPath: string,
+  planPath: string,
+  outDir: string,
+  baseEnv: NodeJS.ProcessEnv = process.env
+): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   return {
-    'export:resolve': async (plan) => {
-      const first = plan.sources.find((s) => s.angle === 1) ?? plan.sources[0];
-      if (!first) throw new Error('Aucun angle à exporter.');
-      const folder = join(dirname(first.path), 'Multicam_Export');
-      const steps = ['Écriture du plan', 'Écriture de l’OTIO', 'Installation du script'];
-      for (let i = 0; i < steps.length; i++) {
-        ctx.send('export:progress', { step: steps[i], progress: i / steps.length });
-        await new Promise((r) => setTimeout(r, 150));
+    command: 'py',
+    args: ['-3.13', scriptPath, '--plan', planPath, '--out-dir', outDir],
+    env: {
+      ...baseEnv,
+      RESOLVE_SCRIPT_API,
+      RESOLVE_SCRIPT_LIB,
+      PYTHONPATH: join(RESOLVE_SCRIPT_API, 'Modules'),
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONUNBUFFERED: '1'
+    }
+  };
+}
+
+/** One stdout line of multicam_build.py -> event; null for anything else (Resolve noise...). */
+export function parseLine(line: string): BridgeEvent | null {
+  const t = line.trim();
+  if (!t.startsWith('{')) return null;
+  let o: unknown;
+  try {
+    o = JSON.parse(t);
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== 'object') return null;
+  const r = o as Record<string, unknown>;
+  if (typeof r.error === 'string') return { kind: 'error', error: r.error };
+  if (r.done && typeof r.done === 'object') return { kind: 'done', done: r.done as Extract<BridgeEvent, { kind: 'done' }>['done'] };
+  if (typeof r.step === 'string' && typeof r.progress === 'number') {
+    return { kind: 'step', step: r.step, progress: Math.min(1, Math.max(0, r.progress)) };
+  }
+  return null;
+}
+
+function defaultScriptPath(): string {
+  const candidates = [
+    join(__dirname, '../../resolve-bridge/multicam_build.py'), // out/main -> repo root
+    join(process.resourcesPath ?? '', 'resolve-bridge/multicam_build.py') // packaged app
+  ];
+  return candidates.find((p) => existsSync(p)) ?? candidates[0];
+}
+
+interface RunOutcome {
+  done?: Extract<BridgeEvent, { kind: 'done' }>['done'];
+  error?: string;
+}
+
+function runBridge(
+  spawn: SpawnFn,
+  cmd: ReturnType<typeof buildCommand>,
+  onStep: (step: string, progress: number) => void
+): Promise<RunOutcome> {
+  return new Promise((resolve) => {
+    let child: ReturnType<SpawnFn>;
+    try {
+      child = spawn(cmd.command, cmd.args, { env: cmd.env, windowsHide: true });
+    } catch (e) {
+      resolve({ error: `lancement de Python impossible (${(e as Error).message})` });
+      return;
+    }
+    const out: RunOutcome = {};
+    const stderr: string[] = [];
+    let settled = false;
+    const finish = (r: RunOutcome): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({ error: 'Resolve ne répond plus (délai de 10 min dépassé)' });
+    }, TIMEOUT_MS);
+
+    if (child.stdout) {
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        const ev = parseLine(line);
+        if (!ev) return;
+        if (ev.kind === 'step') onStep(ev.step, ev.progress);
+        else if (ev.kind === 'error') out.error = ev.error;
+        else out.done = ev.done;
+      });
+    }
+    child.stderr?.on('data', (d: Buffer) => {
+      stderr.push(d.toString());
+      if (stderr.length > 50) stderr.shift();
+    });
+    child.on('error', (e: NodeJS.ErrnoException) => {
+      finish({
+        error:
+          e.code === 'ENOENT'
+            ? 'Python introuvable (le lanceur « py » avec Python 3.13 est requis)'
+            : `lancement de Python impossible (${e.message})`
+      });
+    });
+    child.on('close', (code: number | null) => {
+      if (out.done && code === 0) return finish({ done: out.done });
+      if (out.error) return finish({ error: out.error });
+      const err = stderr.join('');
+      if (code !== null && ACCESS_VIOLATION.includes(code)) {
+        return finish({ error: 'Python a planté en chargeant le module Resolve (Python 3.13 requis)' });
       }
-      ctx.send('export:progress', { step: 'Terminé', progress: 1 });
-      return { folder, instruction: 'Dans Resolve : Workspace > Scripts > Multicam Import' };
+      if (/No suitable Python runtime/i.test(err)) {
+        return finish({ error: 'Python 3.13 introuvable (installez-le, « py -3.13 » doit fonctionner)' });
+      }
+      const last = err.trim().split(/\r?\n/).pop();
+      finish({ error: `le script Resolve s'est arrêté (code ${code})${last ? ` : ${last}` : ''}` });
+    });
+  });
+}
+
+export function successInstruction(project: string): string {
+  return `Projet Resolve « ${project} » créé et vérifié : ouvrez-le dans Resolve.`;
+}
+
+export function failureInstruction(cause: string, base: string, otioWritten: boolean): string {
+  const fallback = otioWritten
+    ? `Repli : importer ${base}.otio via File > Import > Timeline.`
+    : `Aucun repli : ${base}.otio n'a pas pu être généré.`;
+  return `Échec de l'export Resolve : ${cause.replace(/[.\s]+$/, '')}. ${fallback}`;
+}
+
+export function createResolveHandlers(
+  ctx: MainContext,
+  deps: ResolveDeps = {}
+): InvokeHandlers<'export:resolve'> {
+  const spawn = deps.spawn ?? nodeSpawn;
+  return {
+    'export:resolve': async (plan): Promise<ExportResult> => {
+      const folder = exportFolder(plan);
+      const base = exportBaseName(plan.name);
+      const planPath = join(folder, `${base}.plan.json`);
+      const send = (step: string, progress: number): void =>
+        ctx.send('export:progress', { step, progress });
+
+      send('Écriture du plan', 0);
+      await mkdir(folder, { recursive: true });
+      await writeFile(planPath, JSON.stringify(plan, null, 2), 'utf8');
+
+      send("Écriture de l'OTIO", 0.01);
+      let otioWritten = false;
+      try {
+        await writeFile(join(folder, `${base}.otio`), toOtio(plan), 'utf8');
+        otioWritten = true;
+      } catch {
+        // toOtio may still be a stub: the Resolve script does not need the OTIO.
+      }
+
+      const cmd = buildCommand(deps.scriptPath ?? defaultScriptPath(), planPath, folder);
+      const r = await runBridge(spawn, cmd, send);
+      if (r.done) {
+        send('Terminé', 1);
+        return { folder, instruction: successInstruction(r.done.project) };
+      }
+      send('Échec', 1);
+      return { folder, instruction: failureInstruction(r.error ?? 'cause inconnue', base, otioWritten) };
     }
   };
 }
