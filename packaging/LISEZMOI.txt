@@ -25,8 +25,9 @@ UTILISATION
 2. L'application prépare des copies légères (« proxys ») puis synchronise les angles
    par le son. Elle choisit seule la piste audio la plus exploitable de chaque fichier
    (une piste muette est ignorée), prend comme référence l'angle au son le plus long, et
-   recale un angle difficile en passant par un autre angle déjà synchronisé. Une piste marquée « synchro incertaine » se corrige en la glissant
-   ou avec ses boutons ‹ › (une image à la fois).
+   recale un angle difficile en passant par un autre angle déjà synchronisé.
+   Une piste marquée « synchro incertaine » se corrige en la glissant ou avec ses
+   boutons ‹ › (une image à la fois).
 3. Lancer la lecture (Espace) et appuyer sur 1, 2, 3 ou 4 pour couper vers cet angle.
    Un clic sur une vignette fait la même chose.
 4. Corriger : cliquer un plan de la piste « Montage » puis une touche 1 à 4 pour
@@ -43,7 +44,7 @@ Raccourcis :
   1 à 4            couper vers l'angle (ou changer l'angle du plan sélectionné)
   C                couper le plan à la tête de lecture
   ← →              une image avant / arrière (Maj : une seconde)
-  Suppr            supprimer le segment sélectionné
+  Suppr            supprimer le plan sélectionné
   Ctrl+Z / Ctrl+Y  annuler / rétablir
   Échap            désélectionner
 
