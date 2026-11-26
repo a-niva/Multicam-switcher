@@ -1,309 +1,181 @@
-# Multicam Switcher : plan
+# Multicam Switcher : plan (v2, après relecture critique)
 
-App de bureau Windows minimaliste. Elle charge jusqu'à 4 vidéos RAW 4K, les synchronise, permet de choisir l'angle en direct avec les touches 1 à 4, puis exporte vers DaVinci Resolve une timeline contenant les 4 pistes synchronisées et une 5e piste montée (`.drp`, FCPXML ou OTIO).
+Une app Windows très simple, pour un seul utilisateur. On dépose jusqu'à 4 vidéos RAW 4K : l'app les synchronise seule, on choisit l'angle en direct avec les touches 1 à 4, on corrige, puis on exporte vers DaVinci Resolve une timeline avec V1 à V4 synchronisées et V5 montée (projet `.drp` en prime).
 
-> Statut : planification, aucun code. Le découpage en lots parallèles est dans [DEVELOPMENT.md](DEVELOPMENT.md).
-
----
-
-## 1. Environnement constaté (machine cible)
-
-| Élément | Valeur | Conséquence |
-|---|---|---|
-| OS | Windows 11 | Cible unique en v1 |
-| CPU / RAM | Ryzen 9 9900X, 62 Go | Large marge |
-| GPU | RTX 4070 Ti SUPER | NVENC/NVDEC pour les proxys, CUDA pour le décodage BRAW |
-| DaVinci Resolve | 20.0.0.49, `C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe` | API de scripting v20 : `AppendToTimeline` avec `trackIndex`/`recordFrame`, `ImportTimelineFromFile` (FCPXML/OTIO), `ExportProject` (.drp) |
-| Édition Resolve | Affichée « DaVinci Resolve », sans doute la version **gratuite** | Le scripting externe sera peut-être bloqué (voir spike S1) |
-| Blackmagic RAW | Runtime 4.5 installé (`BlackmagicRawAPI.dll`, CUDA/OpenCL) | Décodage BRAW possible via le SDK (headers à télécharger) |
-| ffmpeg | `C:\ffmpeg\bin`, avec `prores_raw`, `h264_nvenc`/cuvid | ProRes RAW décodable nativement. **BRAW non supporté par ffmpeg** |
-| Toolchains | Node, Python 3.11, Rust/Cargo, .NET, Git | Tout ce qu'il faut est déjà là |
+> Découpage du travail : [DEVELOPMENT.md](DEVELOPMENT.md). Les décisions issues des spikes sont dans [docs/DECISIONS.md](docs/DECISIONS.md), écrit uniquement par la phase 0.
 
 ---
 
-## 2. Choix technologique
+## 1. Environnement (machine cible unique)
 
-### Décision : **Electron + TypeScript + React**, avec ffmpeg pour les proxys, un petit pont **Python** vers Resolve et un mini-CLI **C++** pour le BRAW
+- Windows 11, Ryzen 9 9900X, 62 Go de RAM, **RTX 4070 Ti SUPER** (NVENC/NVDEC).
+- **Resolve 20.0.0.49**, à `C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe`, probablement en version gratuite. L'API de scripting v20 est présente.
+- **ffmpeg 8**, à `C:\ffmpeg\bin`. Il **ne décode pas le BRAW**, mais il décode le ProRes RAW.
+- Le runtime Blackmagic RAW 4.5 est installé (DLL seulement, sans les headers du SDK).
+- Node, Python 3.11, Git. MSVC n'a pas été vérifié ; il ne sert que si le lot BRAW est nécessaire.
 
-Pourquoi c'est le plus simple et le plus efficace ici :
+## 2. Stack
 
-1. **Un seul langage pour 90 % du code** (TypeScript : UI, logique de coupe, synchro, exporteurs). C'est plus facile à paralléliser entre plusieurs développeurs ou agents.
-2. **Lecture synchronisée de 4 proxys 720p** : Chromium décode H.264 en matériel (NVDEC). Quatre flux 720p, c'est trivial, et `requestVideoFrameCallback` donne une précision à l'image près.
-3. **UI épurée rapide à produire** : CSS et timeline en Canvas 2D maison. Pas de framework graphique lourd à apprendre.
-4. **Node orchestre tout le reste** : il lance `ffmpeg`, `ffprobe`, le CLI BRAW et le script Python Resolve comme sous-processus.
-5. **Python seulement là où c'est imposé** : l'API Resolve n'existe qu'en Python ou Lua. Ce script fera environ 200 lignes.
+**Electron + TypeScript + React** (`electron-vite`, Zustand, Vitest), avec un script **Python** pour Resolve, car l'API n'existe qu'en Python ou Lua.
 
-Alternatives écartées :
+- Un seul langage pour tout le cœur de l'app. Chromium lit sans effort 4 proxys H.264 grâce au décodage matériel.
+- Node lance `ffmpeg`, `ffprobe` et Python comme sous-processus.
+- Pas de packaging : l'app tourne depuis le dépôt (`npm run start`) sur l'unique machine.
 
-| Option | Raison du rejet |
-|---|---|
-| Tauri (Rust + web) | Deux langages pour un gain de poids inutile ici. Le service de vidéos locales via le protocole asset demande plus de réglages |
-| Python + PySide6/Qt | Le lecteur multi-vidéo synchronisé et la timeline custom demandent plus de travail en Qt, et le rendu « design » est plus long à obtenir |
-| C++/Qt natif ou Swift | Trop lourd pour le besoin. Swift est hors sujet sur Windows |
-| Web pur | Pas d'accès aux fichiers, à ffmpeg ni à Resolve |
+## 3. Ce que fait la v1, et ce qu'elle ne fait pas
 
-### Stack détaillée
+**Dans la v1**
+- Import de 1 à 4 clips, un clip par angle, tous à la même cadence ; sinon le fichier est refusé avec une phrase d'explication.
+- Proxys automatiques.
+- Synchro audio automatique, corrigeable à la souris.
+- Coupes en direct avec les touches 1 à 4, puis correction.
+- Annuler et rétablir, sauvegarde automatique.
+- Export vers Resolve.
 
-- **App** : `electron-vite`, React 19, TypeScript strict, Zustand (+ immer) pour l'état, Vitest pour les tests unitaires, Playwright (mode Electron) pour l'e2e.
-- **Médias** : `ffprobe` (métadonnées et timecode), `ffmpeg` avec `h264_nvenc` (proxys), extraction audio PCM.
-- **BRAW** : CLI `braw-proxy.exe` (C++, SDK Blackmagic RAW, COM Windows). Il décode en quart de résolution via CUDA et envoie des frames RGB à `ffmpeg` (encodage NVENC) sur stdin.
-- **Resolve** : `resolve-bridge/build_drp.py`, Python 3.11, module `DaVinciResolveScript`.
-- **Packaging** : `electron-builder` (exe portable). Chemin ffmpeg configurable, `C:\ffmpeg\bin` par défaut.
-
----
-
-## 3. Architecture
-
-```
-┌──────────────────────── Electron ─────────────────────────┐
-│ Renderer (React)                                          │
-│  Shell/Design ─ Player (4 vidéos + horloge maître)        │
-│  Sync (pistes, formes d'onde, drag) ─ Timeline (V5 coupes)│
-│  Store Zustand : Project (source de vérité, undo/redo)    │
-│        │ IPC typé (preload, contextIsolation)             │
-│ Main (Node)                                               │
-│  ingest/   ffprobe, file de jobs proxys, cache            │
-│  resolve/  détection Resolve, lancement du pont Python    │
-│  project/  save/load/autosave .mcam.json                  │
-└──────┬───────────────┬────────────────────┬───────────────┘
-       │               │                    │
-   ffmpeg/ffprobe  braw-proxy.exe     python build_drp.py
-   (proxys,        (SDK BRAW ->       (API Resolve -> projet,
-    audio, peaks)   ffmpeg stdin)      timeline, ExportProject .drp)
-```
-
-### Code partagé et pur (`src/shared/`), testable sans UI
-
-- `types.ts` : le modèle de données (section 5).
-- `edit/` : opérations sur la liste de coupes (ajout, suppression, déplacement, changement d'angle, fusion).
-- `sync/` : corrélation audio (GCC-PHAT par FFT), exécutée dans un Web Worker.
-- `export/` : `buildTimelinePlan(project)`, une description neutre de la timeline finale. Les sérialiseurs FCPXML et OTIO partent de ce plan, et le pont Resolve consomme le même plan en JSON. **Un seul calcul de timeline pour tous les formats.**
-
----
+**Hors v1**
+- Synchro par timecode, plusieurs clips par caméra, dérive d'horloge.
+- R3D et ARRIRAW, ProRes RAW tant qu'il n'a pas été demandé.
+- Shuttle J/K/L, choix de la source audio, piste A5 « l'audio suit la vidéo ».
+- Panneau Réglages, compensation du temps de réaction, labels modifiables, réordonnancement des angles.
+- FCPXML (seul l'OTIO sert de secours), packaging, logs.
 
 ## 4. Pipeline média
 
-### 4.1 Proxys (obligatoires pour le RAW)
+Cache : `%LOCALAPPDATA%\MulticamSwitcher\cache\<hash(chemin+taille+mtime)>\`
 
-Chaque source produit dans le cache `%LOCALAPPDATA%\MulticamSwitcher\cache\<hash(chemin+taille+mtime)>\` :
+| Fichier | Contenu |
+|---|---|
+| `proxy.mp4` | H.264 `h264_nvenc` **960×540**, GOP de 12 images, sans B-frames, audio AAC |
+| `sync.pcm` | Mono 8 kHz s16, pour la corrélation |
+| `peaks.bin` | Min/max par tranche de 10 ms, pour les formes d'onde |
+| `meta.json` | `MediaInfo` |
 
-| Fichier | Contenu | Usage |
-|---|---|---|
-| `proxy.mp4` | H.264 NVENC 1280×720, GOP court (12 images), sans B-frames, avec audio AAC | Lecture grille et viewer, seek rapide |
-| `sync.pcm` | Mono 8 kHz s16 (~57 Mo/h) | Corrélation audio |
-| `peaks.bin` | Min/max par tranche de 10 ms | Formes d'onde dans la timeline |
-| `meta.json` | MediaInfo, timecode de départ, empreinte | Réutilisation du cache |
+- **Non-RAW et ProRes RAW** : ffmpeg directement.
+- **BRAW** : la phase 0 vérifie d'abord si la caméra (ou Blackmagic Proxy Generator) produit déjà un dossier `Proxy/`. Si oui, on l'utilise et il n'y a rien à coder. Sinon, le lot F crée un CLI C++ avec le SDK (CUDA seul), qui envoie ses frames à ffmpeg ; les métadonnées BRAW viennent alors de ce CLI, pas de ffprobe.
+- L'export pointe toujours vers les **RAW d'origine**.
 
-Décodage selon le format source :
+## 5. Temps et lecture
 
-| Format | Décodeur | Remarque |
-|---|---|---|
-| H.264/H.265/ProRes | ffmpeg (NVDEC) | Direct |
-| ProRes RAW | ffmpeg `prores_raw` | Débayérisation et rendu de couleur à valider (spike S2b) |
-| **BRAW** | `braw-proxy.exe` (SDK, quart de résolution, CUDA, gamma Rec.709 pour un proxy lisible) vers ffmpeg | Lot dédié (L2) |
-| R3D / ARRIRAW | Hors v1. Plan B : rendu des proxys par Resolve via l'API | |
+- **Tout est en images entières** à la cadence du projet (fps rationnel, par exemple 24000/1001). Les conversions passent toutes par le seul module `src/shared/time.ts` (image ↔ secondes ↔ timecode). Pour afficher l'image N, la vidéo est placée à `(N + 0,5) / fps`.
+- **Horloge projet** : elle est indépendante des vidéos (`performance.now`, avancée par `requestAnimationFrame`), et c'est elle qui date les coupes. Les 4 `<video>` la suivent : seek au-delà de 2 images d'écart, sinon `playbackRate` ajusté à 1 ± 3 %. Un léger écart dans les tuiles est sans importance, puisque la coupe utilise l'horloge.
+- Hors de la plage de son clip, une tuile est noire et sa touche est ignorée.
+- **Son** : on entend l'angle 1 (la référence) ; s'il est hors champ, le premier angle disponible.
 
-Les proxys sont générés en parallèle (2 jobs à la fois par défaut), avec une barre de progression par angle. **L'export pointe toujours vers les RAW d'origine.**
+## 6. Synchronisation
 
-### 4.2 Lecture synchronisée
+- Elle se lance seule dès que les `sync.pcm` sont prêts. Elle fait une corrélation croisée par FFT (simple, sans PHAT ni étage grossier/fin) de chaque angle contre l'angle 1, dans un Web Worker, et arrondit le résultat à l'image.
+- Confiance = pic / second pic. En dessous du seuil, la piste affiche « synchro incertaine ».
+- Correction : glisser la piste, ou ses boutons `‹ ›` (±1 image). Le bouton « Resynchroniser » relance le calcul.
+- **Verrou « Synchro verrouillée »** : il s'active à la première coupe, et un clic le libère. Tant qu'il est actif, les pistes caméra ne bougent pas, ce qui évite de décaler un angle par accident pendant le montage.
 
-- Un élément `<video>` par angle, alimenté par le proxy, avec un viewer principal qui réutilise le flux de l'angle actif (ou un canvas qui le recopie).
-- **Horloge maître** : l'élément de l'audio principal. Les autres sont asservis :
-  - écart > 1,5 image : seek ;
-  - écart > 0,3 image : `playbackRate` ajusté à 1 ± 2 % jusqu'à se recaler.
-- Hors de la plage d'un clip (avant son début ou après sa fin), la tuile affiche « hors champ » en noir.
-- Audio : par défaut, seul l'angle « audio principal » est audible. `Ctrl+1..4` change la source écoutée.
-- Plan B si la dérive pose problème : générer une **mosaïque 2×2** dans un seul fichier une fois la synchro validée. Un seul décodeur rend la synchro parfaite par construction.
-
----
-
-## 5. Modèle de données (contrat partagé)
-
-Tous les temps sont en **images entières** à la cadence du projet. Les fps sont rationnels (ex. 24000/1001). En v1, les 4 sources doivent avoir la même cadence ; sinon l'app affiche un avertissement bloquant.
+## 7. Modèle de données (contrat, `src/shared/types.ts`)
 
 ```ts
 type AngleId = 1 | 2 | 3 | 4;
 type Rational = { num: number; den: number };
 
 interface MediaInfo {
-  path: string;                 // RAW d'origine
-  codec: string; isRaw: boolean;
-  width: number; height: number;
-  fps: Rational;
-  durationFrames: number;
-  startTimecode?: string;       // "HH:MM:SS:FF"
-  audioChannels: number; sampleRate: number;
+  path: string; codec: string; isRaw: boolean;
+  width: number; height: number; fps: Rational;
+  durationFrames: number; startTimecode?: string; // "HH:MM:SS:FF"
+  hasAudio: boolean;
 }
-
 interface ProxyInfo {
-  status: 'pending' | 'running' | 'ready' | 'error';
-  progress: number;             // 0..1
-  videoPath?: string; syncPcmPath?: string; peaksPath?: string;
-  error?: string;
+  status: 'pending' | 'running' | 'ready' | 'error'; progress: number;
+  videoPath?: string; syncPcmPath?: string; peaksPath?: string; error?: string;
 }
-
 interface Angle {
-  id: AngleId;
-  label: string;                // "Cam A", modifiable
-  media: MediaInfo;
-  proxy: ProxyInfo;
-  offsetFrames: number;         // position du début du clip sur la timeline projet
-  syncConfidence?: number;      // 0..1, rempli par l'auto-sync
+  id: AngleId; media: MediaInfo; proxy: ProxyInfo;
+  offsetFrames: number;          // début du clip sur la timeline projet (peut être < 0 avant normalisation)
+  syncConfidence?: number;
 }
-
-interface Cut { frame: number; angle: AngleId } // triées ; la première est toujours à 0
-
+interface Cut { frame: number; angle: AngleId }  // triées, la première est à 0, jamais deux segments adjacents du même angle
 interface Project {
-  version: 1;
-  name: string;
-  fps: Rational;
-  angles: Angle[];              // 1 à 4
-  cuts: Cut[];
-  mainAudio: AngleId;
-  settings: { reactionOffsetFrames: number; audioFollowsVideo: boolean };
+  version: 1; name: string; fps: Rational;
+  angles: Angle[]; cuts: Cut[]; syncLocked: boolean;
 }
 
-// Produit par buildTimelinePlan(), consommé par TOUS les exporteurs
-interface TimelinePlan {
-  name: string; fps: Rational; durationFrames: number; startTimecode: string;
+interface TimelinePlan {                         // produit par buildTimelinePlan(), consommé par l'OTIO ET par le script Resolve
+  name: string; fps: Rational; durationFrames: number;
   sources: { angle: AngleId; path: string; durationFrames: number; startTimecode?: string }[];
-  tracks: {
-    kind: 'video' | 'audio';
-    index: number;              // V1..V5, A1..A4 (+A5 si audioFollowsVideo)
-    name: string;               // "Cam A", "MONTAGE"
-    items: { angle: AngleId; srcIn: number; srcOut: number; recIn: number }[];
-  }[];
+  tracks: { kind: 'video' | 'audio'; index: number; name: string;   // V1–V4 "Cam 1..4", V5 "MONTAGE", A1–A4
+            items: { angle: AngleId; srcIn: number; srcOut: number; recIn: number }[] }[];  // srcOut exclusif, relatif au clip
 }
 ```
 
-Le fichier projet `*.mcam.json` est sérialisé tel quel. Autosave toutes les 5 s et à chaque coupe.
+- Les offsets sont normalisés pour que le premier clip commence à l'image 0.
+- Projet : `%APPDATA%\MulticamSwitcher\projects\<nom>.mcam.json`, avec sauvegarde automatique à chaque modification (débouncée).
+- Annuler et rétablir : pile d'instantanés `{cuts, offsets}`.
 
----
+## 8. Interface : un seul écran
 
-## 6. Ergonomie et design
+```
+┌────────────────────────────────────────────────────────────────────┐
+│ Concert_2611 · enregistré                   [ Exporter vers Resolve ]│
+├─────────────────────────────────────────┬──────────────────────────┤
+│                                         │ ┌──────────┐ ┌──────────┐│
+│                                         │ │1         │ │2         ││
+│             PROGRAMME                   │ └──────────┘ └──────────┘│
+│           (angle actif)                 │ ┌──────────┐ ┌──────────┐│
+│                                         │ │3         │ │4 proxy   ││
+│                                         │ └──────────┘ └── 64 % ──┘│
+├─────────────────────────────────────────┴──────────────────────────┤
+│ ▶ 00:03:12:08            [Synchro verrouillée]            − zoom + │
+│ Montage │██1██│███2█████│█1█│████3██████│██2███                    │
+│ 1 Cam A │▁▂▅▂▁▂▃▅▂▁▁▂▃▂▁▂▅▃▂▁▂▃▂                                   │
+│ 2 Cam B │   ▁▂▅▂▁▂▃▅▂▁▁▂▃▂▁▂▅▃▂   synchro incertaine ‹ ›           │
+│ 3 Cam C │ ▁▂▅▂▁▂▃▅▂▁▁▂▃▂▁▂▅▃                                       │
+│ 4 Cam D │▁▂▅▂▁▂▃▅▂▁▁▂▃▂▁▂▅▃▂▁▂                                     │
+└────────────────────────────────────────────────────────────────────┘
+```
 
-### Principes
+**Style.** Fond #111, texte gris clair, typo système. Chaque angle a une couleur fixe (1 bleu, 2 vert, 3 ambre, 4 rose), reprise sur sa tuile, ses segments et sa piste. La tuile active est entourée de sa couleur. Pas d'icônes décoratives, pas de toasts, pas de modales.
 
-Fond sombre neutre (#111), une seule couleur d'accent, et une couleur fixe par angle (1 bleu, 2 vert, 3 ambre, 4 rose) reprise partout : tuile, segment, piste, touche. Typo système, aucune icône décorative. Tout se fait au clavier et le reste est découvrable (`?` ouvre l'aide des raccourcis).
+**Une seule timeline.** Glisser une piste caméra la décale (sauf si la synchro est verrouillée). Glisser un bord de segment Montage déplace la coupe, dans les limites des coupes voisines. Cliquer sur la règle déplace la tête de lecture. Cliquer sur un segment le sélectionne.
 
-### Trois écrans en un seul flux (onglets en haut : **Import · Synchro · Montage**)
+**États.**
+- **Vide** : toute la fenêtre est une zone de dépôt (« Déposez 1 à 4 vidéos »), avec un lien « Rouvrir le dernier projet ».
+- **Chargement** : tuiles et pistes apparaissent dès le probe, la progression du proxy s'affiche dans la tuile, et on peut déjà lire les angles prêts.
+- **Erreur** : un message en ligne dans la tuile concernée, une phrase et une action (« Réessayer » ou « Relocaliser »).
+- **Export** : un seul bouton. À la fin, une ligne de consigne (par exemple « Dans Resolve : Workspace > Scripts > Multicam Import ») et un lien « Ouvrir le dossier ».
 
-**1. Import**
-- Une zone de dépôt avec 4 emplacements numérotés. On glisse 1 à 4 fichiers, ou un dossier.
-- Chaque emplacement affiche une vignette, le codec, la résolution, les fps, la durée, le timecode et la progression du proxy.
-- On peut réordonner les emplacements par glisser-déposer : l'ordre définit les touches 1 à 4.
-
-**2. Synchro**
-- Lecteur en grille 2×2 en haut. En bas, une piste par angle avec sa forme d'onde.
-- Bouton **Auto-sync** avec, au choix, « Audio » (défaut) ou « Timecode ». Il affiche une confiance par angle ; en dessous de 0,5, la piste passe en orange.
-- On aligne une piste à la souris (glisser horizontalement, aimantation sur les pics de forme d'onde) ou au clavier : `←/→` décale l'angle sélectionné d'une image, `Shift` de 10.
-- Un angle sert de référence et ne bouge pas (cadenas).
-- Zoom avec `Ctrl+molette`, jusqu'au niveau de l'échantillon pour caler un clap.
-- Un bouton **Écouter A+B** joue deux angles en même temps : un écho révèle un décalage.
-
-**3. Montage**
-- Grille 2×2 à gauche, grand viewer à droite (programme : angle actif). Un bouton bascule en grille plein écran pour les petits écrans.
-- La tuile de l'angle actif est entourée de sa couleur et chaque tuile porte un badge 1 à 4.
-- Timeline en bas, de haut en bas : **piste MONTAGE (V5)** en segments colorés, puis V1 à V4 (étendue de chaque clip avec sa forme d'onde), une règle timecode et la tête de lecture.
-
-### Raccourcis (mode Montage)
+**Raccourcis (7)**
 
 | Touche | Action |
 |---|---|
 | `Espace` | Lecture / pause |
-| `J` `K` `L` | Shuttle arrière / stop / avant (appuis répétés : ×2, ×4) |
+| `1`–`4` | Coupe vers l'angle N à la tête de lecture ; si un segment est sélectionné, change son angle |
 | `←` `→` | ±1 image (`Shift` : ±1 s) |
-| **`1`–`4`** | **Coupe vers l'angle N à la tête de lecture** (en lecture comme en pause) |
-| `Alt+1`–`4` | Change l'angle du segment courant, sans nouvelle coupe |
-| `Suppr` | Supprime la coupe la plus proche (fusion avec le segment précédent) |
-| `[` `]` | Coupe précédente / suivante |
-| `Ctrl+1`–`4` | Choisit l'audio écouté |
-| `Ctrl+Z` / `Ctrl+Shift+Z` | Annuler / rétablir (historique illimité dans la session) |
-| `Ctrl+S` / `Ctrl+E` | Sauver / exporter |
-| `?` | Aide des raccourcis |
+| `Suppr` | Supprime le segment sélectionné (fusion avec le précédent) |
+| `Ctrl+Z` / `Ctrl+Y` | Annuler / rétablir |
+| `Échap` | Désélectionne |
 
-### Détails qui rendent l'outil agréable
+Un clic sur une tuile fait la même chose que sa touche. Une coupe vers l'angle déjà actif est ignorée, et une touche dont l'angle est hors champ aussi (la tuile clignote brièvement).
 
-- **Compensation du temps de réaction** : la coupe est placée à `tête − reactionOffsetFrames` (réglage de 0 à 10 images, 0 par défaut), parce qu'on appuie toujours un peu en retard.
-- Une coupe vers l'angle déjà actif ne fait rien, et deux segments adjacents du même angle fusionnent automatiquement.
-- Les bords de segment se glissent sur la piste MONTAGE, bornés par les coupes voisines, avec aimantation sur la tête de lecture.
-- Un clic sur un segment y place la tête de lecture. Un double-clic sur un segment puis `1`–`4` change son angle.
-- Si un angle choisi est hors champ à cet instant (pas d'image), la coupe est refusée avec un flash rouge discret sur la tuile.
+## 9. Export vers Resolve
 
----
+Le bouton « Exporter vers Resolve » écrit dans `<dossier de l'angle 1>\Multicam_Export\` :
+1. `<nom>.plan.json`, le `TimelinePlan`, qui est la source de vérité ;
+2. `<nom>.otio`, le fichier de secours, importable à la main via *File > Import > Timeline*.
 
-## 7. Export
+Il installe ou met à jour le script `Multicam_Import.py`, puis le lance de la façon que la phase 0 a validée :
+- en externe, si le scripting externe est disponible ;
+- sinon depuis le menu Resolve : le script est placé dans `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\` et lit le dernier `plan.json` dans `%APPDATA%\MulticamSwitcher\jobs\pending.json`.
 
-Une boîte de dialogue unique (`Ctrl+E`) propose trois sorties, avec deux options : audio principal seul ou les 4 pistes audio, et la piste A5 « l'audio suit la vidéo ».
+Le script :
+1. crée le projet `Multicam_<nom>_<horodatage>`, sans jamais écraser un projet existant ;
+2. importe les RAW ;
+3. crée la timeline avec V1 à V5 et A1 à A4 via `AppendToTimeline` (sémantique de `recordFrame`/`startFrame`/`endFrame` confirmée en phase 0) ;
+4. **vérifie** le résultat par relecture (`GetItemListInTrack`, `GetStart`, `GetLeftOffset`) contre le plan ;
+5. exécute `ExportProject` vers `<nom>.drp`, en prime.
 
-Timeline produite, identique dans tous les formats puisqu'elle vient de `TimelinePlan` :
+## 10. Spikes de la phase 0 (bloquants, avant le découpage)
 
-| Piste | Contenu |
-|---|---|
-| V5 « MONTAGE » | Segments de l'angle retenu (au-dessus, donc c'est elle qui est visible) |
-| V1–V4 | Chaque angle en entier, placé selon son `offsetFrames` |
-| A1–A4 | Audio de chaque angle, synchronisé |
-| A5 (option) | Audio coupé qui suit la vidéo |
-
-### 7.1 FCPXML 1.10 (toujours disponible, sans Resolve)
-Import dans Resolve via *File > Import > Timeline*. C'est la solution la plus robuste et la sortie de référence pour les tests.
-
-### 7.2 OTIO (`.otio`)
-Sérialisé en JSON depuis le plan (pas besoin de la lib Python OTIO). Resolve l'importe nativement.
-
-### 7.3 `.drp` (vrai projet Resolve)
-Le pont `resolve-bridge/build_drp.py` reçoit `plan.json` et :
-1. se connecte à Resolve (le lance via `Resolve.exe` si besoin, puis attend la connexion de l'API) ;
-2. crée le projet `<nom>`, règle la cadence et la résolution de la timeline ;
-3. importe les RAW d'origine dans le Media Pool ;
-4. crée la timeline, ajoute les pistes (`AddTrack`), puis place chaque élément avec `AppendToTimeline([{mediaPoolItem, startFrame, endFrame, trackIndex, recordFrame, mediaType}])`. En secours, il fait `ImportTimelineFromFile(fcpxml)` ;
-5. exécute `ProjectManager.ExportProject(nom, chemin.drp)` ;
-6. renvoie sa progression et ses erreurs en JSON lignes sur stdout.
-
-**Point d'incertitude (version gratuite)** : Resolve gratuit peut refuser le scripting **externe** (en ligne de commande). Deux modes sont donc prévus :
-- **Mode A (externe)** : l'app lance Python directement. Cela demande *Préférences > Système > Général > Scripting externe : Local* et peut-être Studio ;
-- **Mode B (menu Resolve, fonctionne en version gratuite)** : l'app installe `Multicam_Import.py` dans `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\` et écrit le job dans `%APPDATA%\MulticamSwitcher\jobs\pending.json`. L'utilisateur clique sur *Workspace > Scripts > Multicam_Import* dans Resolve, et le script fait le même travail.
-
-L'app détecte automatiquement le mode disponible (spike S1) et guide l'utilisateur.
-
----
-
-## 8. Synchronisation automatique
-
-1. **Timecode** : si toutes les sources ont un TC de départ, `offset = TC − min(TC)`. C'est instantané.
-2. **Audio (défaut)** : l'algorithme GCC-PHAT par FFT tourne sur `sync.pcm` (8 kHz) dans un Web Worker. Chaque angle est comparé à l'angle de référence. Pour la vitesse, la recherche commence grossière (enveloppe à 1 kHz) puis s'affine sur ±0,5 s à 8 kHz. Le score de confiance est le rapport pic / second pic. Le résultat est arrondi à l'image (précision sous-image perdue : c'est la limite des timelines Resolve via l'API).
-3. **Manuel** : drag ou nudge au clavier, toujours possible après l'auto-sync.
-
-Hors v1 : plusieurs clips par caméra (caméra arrêtée puis relancée) et dérive d'horloge sur les longues prises.
-
----
-
-## 9. Risques et spikes (à faire en premier, 1 à 2 jours)
-
-| # | Question | Méthode | Plan B |
-|---|---|---|---|
-| **S1** | Resolve 20 (gratuit ?) accepte-t-il le scripting externe ? | `python -c` avec `RESOLVE_SCRIPT_*` puis `scriptapp("Resolve")` ; vérifier l'édition dans *Aide > À propos* | Mode B (script dans le menu Workspace) |
-| **S2** | Débit de décodage BRAW en quart de résolution avec CUDA via le SDK | Prototype `braw-proxy` sur un clip réel, objectif ≥ 2× temps réel | Proxys rendus par Resolve (Deliver via l'API) |
-| S2b | Rendu ProRes RAW par ffmpeg (débayérisation, couleur) | `ffmpeg -c:v prores_raw` vers un PNG | Passer aussi par Resolve |
-| **S3** | 4 `<video>` 720p synchronisés à moins d'une image sur 10 min | Page de test avec mesure de la dérive via `requestVideoFrameCallback` | Mosaïque 2×2 en un seul fichier |
-| S4 | Import FCPXML 1.10 dans Resolve 20 avec 5 pistes vidéo et 4 audio, offsets exacts | FCPXML écrit à la main sur des clips de test | Construction directe par l'API (mode A ou B) |
-| S5 | `AppendToTimeline` place-t-il bien `trackIndex`/`recordFrame` sur V5 et A1–A4, avec l'audio séparé (`mediaType`) ? | Script Resolve sur les clips de test | Import FCPXML puis `ExportProject` |
-
----
-
-## 10. Jalons
-
-| Jalon | Contenu | Critère de fin |
+| # | Question | Décision produite |
 |---|---|---|
-| **M0 Spikes** | S1–S5 | Décisions figées dans ce fichier |
-| **M1 MVP** | Import de sources non-RAW, proxys, synchro manuelle, coupes 1–4, export FCPXML | Montage d'une prise de 4 caméras de test, import dans Resolve correct |
-| **M2 Confort** | Auto-sync audio et TC, édition des coupes, undo/redo, autosave | Fixtures synthétiques : offsets retrouvés exactement |
-| **M3 RAW + DRP** | Proxys BRAW (et ProRes RAW), export OTIO, pont Resolve modes A et B | `.drp` ouvert dans Resolve, relink sur les BRAW d'origine |
-| **M4 Finition** | Aide raccourcis, réglages, packaging en exe portable, gestion d'erreurs | Installation sur une machine vierge (ffmpeg inclus ou guidé) |
-
-## 11. Questions ouvertes (non bloquantes)
-
-1. Quelle caméra et quel RAW exact (BRAW, ProRes RAW, R3D) ? Le plan suppose **BRAW** en priorité, vu le runtime installé.
-2. Resolve **Studio** ou **gratuit** ? Cela détermine le mode A ou B du pont (le spike S1 tranche).
-3. Durée typique d'une prise ? (Impact sur le cache : environ 1 à 2 Go de proxy par heure et par angle.)
-4. Faut-il ajouter un 5e ou 6e angle plus tard ? Le modèle pourrait passer à `AngleId` 1–9 sans refonte.
+| Q1 (humain) | Quelle caméra, quel RAW ? La caméra génère-t-elle des proxys ? | Lot F oui ou non |
+| Q2 (humain ou vérifiable) | Resolve Studio ou gratuit ? | Mode de lancement du script |
+| S1 | Le scripting externe marche-t-il ici (`scriptapp("Resolve")` avec Resolve lancé) ? | Lancement externe ou depuis le menu |
+| S5 | `AppendToTimeline` : unités de `recordFrame` (timecode de départ de la timeline ?), borne de `endFrame`, `trackIndex` sur V5 et A1–A4, `mediaType` vidéo seule ou audio seul ; relecture par l'API | Règles de conversion du script |
+| S4 | Un `.otio` minimal (2 angles, offset, 3 coupes) importé dans Resolve 20 donne-t-il les bons placements ? | OTIO gardé ou supprimé |
+| S2 | Seulement si Q1 donne BRAW sans proxys : SDK téléchargeable, MSVC présent, décodage en quart de résolution avec CUDA ≥ temps réel ? | Faisabilité du lot F |
