@@ -11,6 +11,7 @@ const SAVE_LABEL: Record<SaveState, string> = {
 function ExportStatus() {
   const st = useStore((s) => s.exportState);
   const openFolder = useStore((s) => s.openExportFolder);
+  const locateResolve = useStore((s) => s.locateResolve);
   if (st.status === 'running') {
     return (
       <span className="dim">
@@ -23,6 +24,13 @@ function ExportStatus() {
     return (
       <span>
         {st.instruction}{' '}
+        {st.needsResolve && (
+          <>
+            <button className="link" onClick={() => void locateResolve()}>
+              Indiquer l'emplacement de Resolve…
+            </button>{' '}
+          </>
+        )}
         <button className="link" onClick={() => void openFolder()}>
           Ouvrir le dossier
         </button>

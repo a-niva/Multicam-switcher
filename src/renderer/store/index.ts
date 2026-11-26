@@ -30,6 +30,8 @@ export interface ExportState {
   folder?: string;
   instruction?: string;
   error?: string;
+  /** Resolve was not found: the header offers "Indiquer l'emplacement de Resolve…". */
+  needsResolve?: boolean;
 }
 
 /** Options of continuous edits (drags). `record: false` skips the undo snapshot: call checkpoint() once at drag start. */
@@ -80,7 +82,7 @@ export interface StoreActions {
   /** Cross-correlate every angle against the reference (angle 1) and set normalized offsets. */
   runAutoSync(): Promise<void>;
 
-  /** Key 1-4 / tile click: change the selected segment's angle, else cut at the playhead. */
+  /** Key 1-4 / tile click: live cut at the playhead (the selection never changes this). */
   pressAngle(angle: AngleId): void;
   /** Live cut at the playhead. False if ignored (same angle, or angle out of range -> flash). Locks sync. */
   cut(angle: AngleId): boolean;
@@ -107,6 +109,8 @@ export interface StoreActions {
 
   /** Build the TimelinePlan and call export:resolve. */
   exportToResolve(): Promise<void>;
+  /** Pick Resolve.exe (Resolve installed elsewhere), remember it, then export again. */
+  locateResolve(): Promise<void>;
   openExportFolder(): Promise<void>;
   clearMessage(): void;
 }
@@ -388,9 +392,9 @@ export const useStore = create<Store>()((set, get) => {
     },
 
     pressAngle(angle) {
-      const { selection } = get();
-      if (selection !== null) get().setSegmentAngle(selection, angle);
-      else get().cut(angle);
+      // Keys 1-4 / tile click ALWAYS cut live at the playhead: that is the whole point of the
+      // app. Changing an existing plan goes through Shift+1-4 or the right-click menu.
+      get().cut(angle);
     },
 
     cut(angle) {
@@ -515,10 +519,21 @@ export const useStore = create<Store>()((set, get) => {
       try {
         const plan = buildTimelinePlan(p);
         const res = await api().export.resolve(plan);
-        set({ exportState: { status: 'done', folder: res.folder, instruction: res.instruction } });
+        set({ exportState: { status: 'done', folder: res.folder, instruction: res.instruction, needsResolve: res.needsResolve } });
       } catch (e) {
         set({ exportState: { status: 'error', error: errorText(e) } });
       }
+    },
+
+    async locateResolve() {
+      const exe = await api().system.pickResolve();
+      if (!exe) return;
+      const r = await api().export.setResolvePath(exe);
+      if (!r.ok) {
+        set({ exportState: { ...get().exportState, instruction: r.message } });
+        return;
+      }
+      await get().exportToResolve();
     },
 
     async openExportFolder() {

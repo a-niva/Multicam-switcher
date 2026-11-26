@@ -69,7 +69,8 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
       ...o.project
     },
     export: {
-      resolve: vi.fn(async () => ({ folder: 'C:\\rushes\\Multicam_Export', instruction: 'Dans Resolve : Workspace > Scripts > Multicam Import' })),
+      resolve: vi.fn(async () => ({ folder: 'C:\\rushes\\Multicam_Export', instruction: 'Projet Resolve créé et vérifié.' })),
+      setResolvePath: vi.fn(async () => ({ ok: true, message: 'DaVinci Resolve trouvé.' })),
       onProgress: (cb) => {
         exportSubs.add(cb);
         return () => exportSubs.delete(cb);
@@ -79,6 +80,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
     system: {
       openFolder: vi.fn(async () => undefined),
       pickVideo: vi.fn(async () => null),
+      pickResolve: vi.fn(async () => null),
       getPathForFile: () => '',
       ...o.system
     }

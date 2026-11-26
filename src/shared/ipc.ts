@@ -74,7 +74,14 @@ export interface MediaProgress {
 /** export:resolve response: the export folder and the one-line instruction shown to the user. */
 export interface ExportResult {
   folder: string;
-  instruction: string; // e.g. "Dans Resolve : Workspace > Scripts > Multicam Import"
+  instruction: string; // one French sentence shown in the header after the export
+  /** True when DaVinci Resolve was not found: the UI offers to locate Resolve.exe. */
+  needsResolve?: boolean;
+}
+
+export interface ResolvePathResult {
+  ok: boolean;
+  message: string;
 }
 
 /** export:progress event. `progress` in [0, 1]; `step` is a short French label. */
@@ -102,11 +109,15 @@ export interface InvokeChannels {
 
   /** Write plan.json + .otio, install and launch the Resolve script (PLAN §9). */
   'export:resolve': (plan: TimelinePlan) => ExportResult;
+  /** Remember where Resolve.exe is (Resolve installed outside the default folder). */
+  'export:setResolvePath': (resolveExe: string) => ResolvePathResult;
 
   /** Open a folder in Explorer ("Ouvrir le dossier"). */
   'system:openFolder': (folder: string) => void;
-  /** Native file picker for one video ("Relocaliser"). Null if cancelled. */
+  /** Native file picker for one video ("Retrouver le fichier"). Null if cancelled. */
   'system:pickVideo': () => string | null;
+  /** Native file picker for Resolve.exe. Null if cancelled. */
+  'system:pickResolve': () => string | null;
 }
 
 export interface EventChannels {
@@ -163,11 +174,13 @@ export interface Api {
   };
   export: {
     resolve: Invoke<'export:resolve'>;
+    setResolvePath: Invoke<'export:setResolvePath'>;
     onProgress(cb: (p: ExportProgress) => void): Unsubscribe;
   };
   system: {
     openFolder: Invoke<'system:openFolder'>;
     pickVideo: Invoke<'system:pickVideo'>;
+    pickResolve: Invoke<'system:pickResolve'>;
     /** Absolute path of a dropped File (Electron webUtils; File.path no longer exists). */
     getPathForFile(file: File): string;
   };

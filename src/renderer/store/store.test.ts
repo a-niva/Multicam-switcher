@@ -65,15 +65,20 @@ describe('store', () => {
     expect(s().project!.angles[1].offsetFrames).toBe(0);
   });
 
-  it('pressAngle changes the selected segment', () => {
+  it('pressAngle always cuts at the playhead, even with a plan selected', () => {
     useStore.setState({
       project: makeProject({ angles: 3, cuts: [{ frame: 0, angle: 1 }, { frame: 50, angle: 2 }] })
     });
     s().select(1);
+    s().seek(80);
     s().pressAngle(3);
-    expect(s().project!.cuts[1].angle).toBe(3);
-    s().removeSelected();
-    expect(s().project!.cuts).toEqual([{ frame: 0, angle: 1 }]);
+    expect(s().project!.cuts).toEqual([
+      { frame: 0, angle: 1 },
+      { frame: 50, angle: 2 },
+      { frame: 80, angle: 3 }
+    ]);
+    s().setSegmentAngle(1, 3); // Shift+3 / right-click path
+    expect(s().project!.cuts).toEqual([{ frame: 0, angle: 1 }, { frame: 50, angle: 3 }]);
   });
 
   it('"Couper" splits at the playhead, selects the right part, then a key sets its angle', () => {
@@ -84,7 +89,7 @@ describe('store', () => {
     expect(s().selection).toBe(1);
     expect(s().project!.syncLocked).toBe(true);
     expect(s().split()).toBe(false); // already a cut here
-    s().pressAngle(3);
+    s().pressAngle(3); // live cut on the split point: the right part takes angle 3
     expect(s().project!.cuts).toEqual([{ frame: 0, angle: 1 }, { frame: 120, angle: 3 }]);
     s().undo();
     s().undo();

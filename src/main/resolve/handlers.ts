@@ -4,7 +4,7 @@
 // Python 3.13 only) and relays its JSON-lines progress as 'export:progress'.
 
 import { spawn as nodeSpawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -16,7 +16,33 @@ export const RESOLVE_SCRIPT_API = join(
   process.env.PROGRAMDATA ?? 'C:\\ProgramData',
   'Blackmagic Design\\DaVinci Resolve\\Support\\Developer\\Scripting'
 );
-export const RESOLVE_SCRIPT_LIB = 'C:\\Program Files\\Blackmagic Design\\DaVinci Resolve\\fusionscript.dll';
+export const DEFAULT_RESOLVE_DIR = 'C:\\Program Files\\Blackmagic Design\\DaVinci Resolve';
+export const RESOLVE_SCRIPT_LIB = join(DEFAULT_RESOLVE_DIR, 'fusionscript.dll');
+
+/** A folder is a Resolve install when it holds both Resolve.exe and the scripting library. */
+export function isResolveDir(dir: string | undefined | null): dir is string {
+  return !!dir && existsSync(join(dir, 'Resolve.exe')) && existsSync(join(dir, 'fusionscript.dll'));
+}
+
+/** Resolve install folder: the one the user picked (settings), else the default one, else null. */
+export function findResolveDir(saved?: string | null): string | null {
+  for (const d of [saved, DEFAULT_RESOLVE_DIR]) if (isResolveDir(d)) return d;
+  return null;
+}
+
+interface Settings {
+  resolveDir?: string;
+}
+function settingsPath(ctx: MainContext): string {
+  return join(ctx.paths.appData, 'settings.json');
+}
+function readSettings(ctx: MainContext): Settings {
+  try {
+    return JSON.parse(readFileSync(settingsPath(ctx), 'utf8')) as Settings;
+  } catch {
+    return {};
+  }
+}
 const TIMEOUT_MS = 10 * 60 * 1000;
 const ACCESS_VIOLATION = [-1073741819, 3221225477];
 
@@ -30,6 +56,8 @@ type SpawnFn = typeof nodeSpawn;
 export interface ResolveDeps {
   spawn?: SpawnFn;
   scriptPath?: string;
+  /** Resolve install folder (tests); default: settings, then the standard folder. */
+  resolveDir?: string | null;
 }
 
 /** Same rules as safe_name() in multicam_build.py. */
@@ -56,7 +84,8 @@ export function buildCommand(
   planPath: string,
   outDir: string,
   baseEnv: NodeJS.ProcessEnv = process.env,
-  pythonExe: string | null = bundledPython()
+  pythonExe: string | null = bundledPython(),
+  resolveDir: string = DEFAULT_RESOLVE_DIR
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   return {
     // Bundled embeddable Python 3.13 when packaged, else the system launcher `py -3.13`.
@@ -69,7 +98,8 @@ export function buildCommand(
     env: {
       ...baseEnv,
       RESOLVE_SCRIPT_API,
-      RESOLVE_SCRIPT_LIB,
+      RESOLVE_SCRIPT_LIB: join(resolveDir, 'fusionscript.dll'),
+      MULTICAM_RESOLVE_EXE: join(resolveDir, 'Resolve.exe'),
       PYTHONPATH: join(RESOLVE_SCRIPT_API, 'Modules'),
       PYTHONIOENCODING: 'utf-8',
       PYTHONUNBUFFERED: '1'
@@ -188,9 +218,19 @@ export function failureInstruction(cause: string, base: string, otioWritten: boo
 export function createResolveHandlers(
   ctx: MainContext,
   deps: ResolveDeps = {}
-): InvokeHandlers<'export:resolve'> {
+): InvokeHandlers<'export:resolve' | 'export:setResolvePath'> {
   const spawn = deps.spawn ?? nodeSpawn;
   return {
+    'export:setResolvePath': async (resolveExe) => {
+      const dir = dirname(resolveExe);
+      if (!isResolveDir(dir)) {
+        return { ok: false, message: "Ce dossier ne contient pas DaVinci Resolve : choisissez le fichier Resolve.exe de son dossier d'installation." };
+      }
+      await mkdir(ctx.paths.appData, { recursive: true });
+      await writeFile(settingsPath(ctx), JSON.stringify({ ...readSettings(ctx), resolveDir: dir }, null, 2), 'utf8');
+      return { ok: true, message: 'DaVinci Resolve trouvé.' };
+    },
+
     'export:resolve': async (plan): Promise<ExportResult> => {
       const folder = exportFolder(plan);
       const base = exportBaseName(plan.name);
@@ -211,7 +251,18 @@ export function createResolveHandlers(
         // toOtio may still be a stub: the Resolve script does not need the OTIO.
       }
 
-      const cmd = buildCommand(deps.scriptPath ?? defaultScriptPath(), planPath, folder);
+      const resolveDir = deps.resolveDir !== undefined ? deps.resolveDir : findResolveDir(readSettings(ctx).resolveDir);
+      if (!resolveDir) {
+        send('Resolve introuvable', 1);
+        return {
+          folder,
+          needsResolve: true,
+          instruction: otioWritten
+            ? `DaVinci Resolve est introuvable sur cet ordinateur. Indiquez où il est installé, ou importez ${base}.otio dans Resolve (File > Import > Timeline).`
+            : 'DaVinci Resolve est introuvable sur cet ordinateur. Indiquez où il est installé.'
+        };
+      }
+      const cmd = buildCommand(deps.scriptPath ?? defaultScriptPath(), planPath, folder, process.env, bundledPython(), resolveDir);
       const r = await runBridge(spawn, cmd, send);
       if (r.done) {
         send('Terminé', 1);

@@ -422,7 +422,7 @@ export function Timeline() {
                 <span className="tl-swatch" />
                 Angle {a.id}
                 <span className="dim">Cam {LETTERS[a.id - 1]}</span>
-                <kbd>{a.id}</kbd>
+                <kbd>Maj+{a.id}</kbd>
               </button>
             );
           })}

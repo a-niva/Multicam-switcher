@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -172,5 +172,36 @@ describe('buildCommand with the bundled Python (portable app)', () => {
     const cmd = buildCommand('s.py', 'p.json', 'out', {}, null);
     expect(cmd.command).toBe('py');
     expect(cmd.args.slice(0, 2)).toEqual(['-3.13', 's.py']);
+  });
+});
+
+describe('Resolve installed outside its default folder', () => {
+  it('export without Resolve: writes the files, does not run Python, asks to locate Resolve', async () => {
+    const spawn = vi.fn();
+    const h = createResolveHandlers(ctx([]), { spawn: spawn as never, scriptPath: 'S.py', resolveDir: null });
+    const res = await h['export:resolve'](plan());
+    expect(res.needsResolve).toBe(true);
+    expect(res.instruction).toMatch(/introuvable/);
+    expect(res.instruction).toMatch(/Concert_ 26_11\.otio/);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a folder without Resolve, remembers a real one', async () => {
+    const h = createResolveHandlers(ctx([]));
+    const bad = await h['export:setResolvePath'](join(dir, 'Resolve.exe'));
+    expect(bad.ok).toBe(false);
+    const install = join(dir, 'Resolve 20');
+    await mkdir(install, { recursive: true });
+    await writeFile(join(install, 'Resolve.exe'), '');
+    await writeFile(join(install, 'fusionscript.dll'), '');
+    const good = await h['export:setResolvePath'](join(install, 'Resolve.exe'));
+    expect(good.ok).toBe(true);
+    expect(JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')).resolveDir).toBe(install);
+  });
+
+  it('passes the picked folder to the Python script', () => {
+    const c = buildCommand('s.py', 'p.json', 'out', {}, null, 'D:\\Apps\\Resolve');
+    expect(c.env.RESOLVE_SCRIPT_LIB).toBe('D:\\Apps\\Resolve\\fusionscript.dll');
+    expect(c.env.MULTICAM_RESOLVE_EXE).toBe('D:\\Apps\\Resolve\\Resolve.exe');
   });
 });

@@ -36,11 +36,13 @@ const api: Api = {
   },
   export: {
     resolve: invoke('export:resolve'),
+    setResolvePath: invoke('export:setResolvePath'),
     onProgress: on('export:progress')
   },
   system: {
     openFolder: invoke('system:openFolder'),
     pickVideo: invoke('system:pickVideo'),
+    pickResolve: invoke('system:pickResolve'),
     getPathForFile: (file) => webUtils.getPathForFile(file)
   }
 };

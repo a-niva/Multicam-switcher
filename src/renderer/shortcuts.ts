@@ -9,7 +9,7 @@ import { useStore } from './store';
 /** Shown in the help line under the timeline, in this order. */
 export const SHORTCUTS = [
   { keys: 'Espace', action: 'Lecture' },
-  { keys: '1–4', action: 'Angle' },
+  { keys: '1–4', action: 'Couper vers cet angle' },
   { keys: 'C', action: 'Couper' },
   { keys: 'Suppr', action: 'Supprimer le plan' },
   { keys: '← →', action: 'Image par image' },
@@ -43,6 +43,11 @@ export function shortcutFor(e: KeyLike): (() => void) | null {
     return null;
   }
   const angle = DIGIT_CODES[e.code];
+  if (angle && e.shiftKey) {
+    // Shift+1-4: change the angle of the selected plan.
+    const sel = s.selection;
+    return () => sel !== null && s.setSegmentAngle(sel, angle);
+  }
   if (angle) return e.repeat ? () => undefined : () => s.pressAngle(angle);
   switch (e.code) {
     case 'Space':

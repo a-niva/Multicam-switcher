@@ -210,13 +210,13 @@ try {
   const midA = Math.round((c1[segA].frame + c1[segA + 1].frame) / 2);
   await click(xOf(midA), yMontage);
   await sleep(100);
-  await press(1);
+  await press(1, 8); // Shift+1 changes the selected plan (plain 1 always cuts live)
   await sleep(100);
   let p = await until('angle change saved', () => {
     const q = savedProject();
     return q && q.cuts[segAt(q.cuts, midA)].angle === 1 ? q : null;
   }, 5000);
-  check(true, `selection + key 1: segment at ${midA} now angle 1`);
+  check(true, `selection + Shift+1: plan at ${midA} now angle 1`);
   await press('Escape');
   // Delete the 4th segment (angle 1 between the 2 and the 3).
   const segD = 3;

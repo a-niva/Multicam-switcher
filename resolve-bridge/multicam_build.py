@@ -27,8 +27,9 @@ import time
 
 API = os.path.join(os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
                    r"Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting")
-LIB = r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll"
-RESOLVE_EXE = r"C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe"
+# The app passes the install folder the user picked (Resolve outside its default folder).
+LIB = os.environ.get("RESOLVE_SCRIPT_LIB", r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll")
+RESOLVE_EXE = os.environ.get("MULTICAM_RESOLVE_EXE", r"C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe")
 NTSC = {(24000, 1001): "23.976", (30000, 1001): "29.97", (60000, 1001): "59.94", (48000, 1001): "47.952"}
 MAX_TRACKS = {"video": 5, "audio": 4}
 
