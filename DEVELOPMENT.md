@@ -3,9 +3,9 @@
 Ce fichier complète [PLAN.md](PLAN.md). L'objectif est de coordonner le moins possible : chaque lot a un **périmètre de dossiers exclusif** et ne communique avec les autres que par les contrats posés en W0.
 
 ```
-Vague 0 (parallèle)   P0 Spikes Resolve + BRAW      W0 Socle + contrats + helpers
+Vague 0 (parallèle)   P0 Spikes Resolve             W0 Socle + contrats + helpers
                               │                           │
-Vague 1 (parallèle)   E Resolve (après P0)   A Média · B Logique · C Lecteur · D Timeline   [F BRAW si P0 le décide]
+Vague 1 (parallèle)   E Resolve (après P0)   A Média · B Logique · C Lecteur · D Timeline
                                                 │
 Vague 2               I Intégration + checklist humaine
 ```
@@ -25,7 +25,7 @@ Vague 2               I Intégration + checklist humaine
 ### P0 Spikes (1 agent, avec Resolve lancé sur la machine)
 - **Périmètre** : `spikes/**` (scripts jetables), `docs/DECISIONS.md`.
 - S1, S4 et S5 (PLAN §10) sur des clips générés par ffmpeg dans `spikes/`. Le projet de test Resolve a un nom unique et est supprimé à la fin ; aucun autre projet n'est touché.
-- Il constate l'édition de Resolve, si c'est vérifiable (Q2). Pour Q1 et S2, il relève seulement ce qui est vérifiable sans l'utilisateur (MSVC présent ? SDK BRAW présent ?).
+- Il constate l'édition de Resolve, si c'est vérifiable (Q2). (Q1 est réglée : pas de RAW, donc S2 n'a plus d'objet.)
 - **Sortie** : `docs/DECISIONS.md`, avec le mode de lancement du script, les formules exactes `plan → AppendToTimeline` (unités, bornes, timecode de départ de la timeline) et le verdict sur l'OTIO, plus le script Python de spike qui marche, à réutiliser en E.
 
 ### W0 Socle (1 agent)
@@ -56,7 +56,7 @@ Vague 2               I Intégration + checklist humaine
 - **Périmètre** : `src/main/media/**`
 - ffprobe vers `MediaInfo` (fps rationnels, timecode, audio) ; refus en une phrase si la cadence diffère du premier clip.
 - Génération de `proxy.mp4` (NVENC 540p), `sync.pcm`, `peaks.bin` et `meta.json` (PLAN §4), avec cache par hash et 2 jobs en parallèle, progression via `media:progress`.
-- Point d'extension `decodeRaw(path)` qui renvoie une commande d'entrée, pour F plus tard.
+- Sources : Sony A7 III (XAVC S) et Canon EOS RP (MP4 H.264). Le timecode est lu s'il est présent mais n'est pas utilisé pour la synchro.
 - **Tests** : parsing ffprobe sur 2 ou 3 JSON enregistrés (dont 23,976 fps) ; ingestion des fixtures (script, pas Vitest).
 
 ### B Logique pure
@@ -84,9 +84,7 @@ Vague 2               I Intégration + checklist humaine
 - Handler `export:resolve` : écriture de `plan.json` et de l'OTIO, installation du script, lancement selon le mode validé, renvoi de la consigne.
 - **Test** : `resolve-bridge/roundtrip.py`, qui construit la timeline, la relit et la compare au plan. Il est exécuté à la main avec Resolve ouvert ; sa sortie fait office de preuve.
 
-### F BRAW (seulement si P0 et l'utilisateur le décident)
-- **Périmètre** : `native/braw-proxy/**`. Prérequis humains : télécharger le SDK BRAW et installer MSVC.
-- Commandes `braw-proxy info|video|audio`, avec frames RGB en quart de résolution via CUDA sur stdout, branchées sur `decodeRaw` de A.
+### ~~F BRAW~~ : supprimé (les caméras Sony A7 III et Canon EOS RP ne produisent pas de RAW)
 
 ---
 
@@ -97,7 +95,7 @@ Vague 2               I Intégration + checklist humaine
 - **Checklist humaine finale**, la seule vérification manuelle :
   1. Fixtures : synchro automatique exacte, 10 coupes en lecture, correction, annuler et rétablir.
   2. Export : timeline correcte dans Resolve (sortie de `roundtrip.py` sans écart), `.drp` créé et rouvrable.
-  3. Vraies rushes 4K, 4 angles : lecture fluide, synchro correcte, relink sur les RAW d'origine.
+  3. Vraies rushes Sony et Canon en 4K : lecture fluide, synchro correcte, relink sur les fichiers d'origine.
 
 ## Charge indicative
 
@@ -110,7 +108,6 @@ Vague 2               I Intégration + checklist humaine
 | C | 2 j | Moyen |
 | D | 2,5 j | Moyen |
 | E | 1,5 j | Moyen, une fois P0 fait |
-| F | 3 j | Élevé |
 | I | 2 j | Moyen |
 
 Chemin critique : W0, puis D, puis I, soit environ 6 jours.

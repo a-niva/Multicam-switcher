@@ -1,6 +1,6 @@
 # Multicam Switcher : plan (v2, après relecture critique)
 
-Une app Windows très simple, pour un seul utilisateur. On dépose jusqu'à 4 vidéos RAW 4K : l'app les synchronise seule, on choisit l'angle en direct avec les touches 1 à 4, on corrige, puis on exporte vers DaVinci Resolve une timeline avec V1 à V4 synchronisées et V5 montée (projet `.drp` en prime).
+Une app Windows très simple, pour un seul utilisateur. On dépose jusqu'à 4 vidéos 4K lourdes : l'app les synchronise seule, on choisit l'angle en direct avec les touches 1 à 4, on corrige, puis on exporte vers DaVinci Resolve une timeline avec V1 à V4 synchronisées et V5 montée (projet `.drp` en prime).
 
 > Découpage du travail : [DEVELOPMENT.md](DEVELOPMENT.md). Les décisions issues des spikes sont dans [docs/DECISIONS.md](docs/DECISIONS.md), écrit uniquement par la phase 0.
 
@@ -10,9 +10,10 @@ Une app Windows très simple, pour un seul utilisateur. On dépose jusqu'à 4 vi
 
 - Windows 11, Ryzen 9 9900X, 62 Go de RAM, **RTX 4070 Ti SUPER** (NVENC/NVDEC).
 - **Resolve 20.0.0.49**, à `C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe`, probablement en version gratuite. L'API de scripting v20 est présente.
-- **ffmpeg 8**, à `C:\ffmpeg\bin`. Il **ne décode pas le BRAW**, mais il décode le ProRes RAW.
-- Le runtime Blackmagic RAW 4.5 est installé (DLL seulement, sans les headers du SDK).
-- Node, Python 3.11, Git. MSVC n'a pas été vérifié ; il ne sert que si le lot BRAW est nécessaire.
+- **ffmpeg 8**, à `C:\ffmpeg\bin`, avec décodage et encodage NVIDIA.
+- Node, Python 3.11, Git.
+- **Caméras (réponse de l'utilisateur à Q1)** : **Sony A7 III** (XAVC S, H.264 4K 8 bits, `.MP4`, timecode possible) et **Canon EOS RP** (`.MP4`, H.264 4K, sans timecode). **Aucune ne filme en RAW**, donc pas de BRAW ni de lot F. ffmpeg lit les deux formats directement. Les proxys restent utiles, parce que 4 flux H.264 4K en GOP long se parcourent mal dans la timeline.
+- À respecter au tournage : **la même cadence sur tous les appareils** (25p ou 23,976p). La v1 refuse un mélange de cadences.
 
 ## 2. Stack
 
@@ -34,7 +35,7 @@ Une app Windows très simple, pour un seul utilisateur. On dépose jusqu'à 4 vi
 
 **Hors v1**
 - Synchro par timecode, plusieurs clips par caméra, dérive d'horloge.
-- R3D et ARRIRAW, ProRes RAW tant qu'il n'a pas été demandé.
+- Tous les formats RAW (BRAW, R3D, ProRes RAW) : les caméras utilisées n'en produisent pas.
 - Shuttle J/K/L, choix de la source audio, piste A5 « l'audio suit la vidéo ».
 - Panneau Réglages, compensation du temps de réaction, labels modifiables, réordonnancement des angles.
 - FCPXML (seul l'OTIO sert de secours), packaging, logs.
@@ -50,9 +51,8 @@ Cache : `%LOCALAPPDATA%\MulticamSwitcher\cache\<hash(chemin+taille+mtime)>\`
 | `peaks.bin` | Min/max par tranche de 10 ms, pour les formes d'onde |
 | `meta.json` | `MediaInfo` |
 
-- **Non-RAW et ProRes RAW** : ffmpeg directement.
-- **BRAW** : la phase 0 vérifie d'abord si la caméra (ou Blackmagic Proxy Generator) produit déjà un dossier `Proxy/`. Si oui, on l'utilise et il n'y a rien à coder. Sinon, le lot F crée un CLI C++ avec le SDK (CUDA seul), qui envoie ses frames à ffmpeg ; les métadonnées BRAW viennent alors de ce CLI, pas de ffprobe.
-- L'export pointe toujours vers les **RAW d'origine**.
+- Décodage : ffmpeg (NVDEC) pour tous les fichiers Sony et Canon (H.264 ou H.265 `.MP4`).
+- L'export pointe toujours vers les **fichiers d'origine 4K**, jamais vers les proxys.
 
 ## 5. Temps et lecture
 
@@ -164,7 +164,7 @@ Il installe ou met à jour le script `Multicam_Import.py`, puis le lance de la f
 
 Le script :
 1. crée le projet `Multicam_<nom>_<horodatage>`, sans jamais écraser un projet existant ;
-2. importe les RAW ;
+2. importe les fichiers d'origine ;
 3. crée la timeline avec V1 à V5 et A1 à A4 via `AppendToTimeline` (sémantique de `recordFrame`/`startFrame`/`endFrame` confirmée en phase 0) ;
 4. **vérifie** le résultat par relecture (`GetItemListInTrack`, `GetStart`, `GetLeftOffset`) contre le plan ;
 5. exécute `ExportProject` vers `<nom>.drp`, en prime.
@@ -173,9 +173,8 @@ Le script :
 
 | # | Question | Décision produite |
 |---|---|---|
-| Q1 (humain) | Quelle caméra, quel RAW ? La caméra génère-t-elle des proxys ? | Lot F oui ou non |
+| Q1 (humain) | ~~Quelle caméra ?~~ **Réglée** : Sony A7 III et Canon EOS RP, H.264 sans RAW | Lot F supprimé |
 | Q2 (humain ou vérifiable) | Resolve Studio ou gratuit ? | Mode de lancement du script |
 | S1 | Le scripting externe marche-t-il ici (`scriptapp("Resolve")` avec Resolve lancé) ? | Lancement externe ou depuis le menu |
 | S5 | `AppendToTimeline` : unités de `recordFrame` (timecode de départ de la timeline ?), borne de `endFrame`, `trackIndex` sur V5 et A1–A4, `mediaType` vidéo seule ou audio seul ; relecture par l'API | Règles de conversion du script |
 | S4 | Un `.otio` minimal (2 angles, offset, 3 coupes) importé dans Resolve 20 donne-t-il les bons placements ? | OTIO gardé ou supprimé |
-| S2 | Seulement si Q1 donne BRAW sans proxys : SDK téléchargeable, MSVC présent, décodage en quart de résolution avec CUDA ≥ temps réel ? | Faisabilité du lot F |
