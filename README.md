@@ -42,3 +42,15 @@ Un clic sur une tuile vaut sa touche. Cliquer sur la rÃ¨gle dÃ©place la tÃªte de
 - `node scripts/e2e-fixtures.mjs [--export] [--shots docs/screens]` : pilote l'app construite sur les fixtures (dÃ©pÃ´t, synchro, coupes, export). DonnÃ©es dans un dossier temporaire (`MULTICAM_DATA_DIR`) ; avec `--export`, les projets Resolve s'appellent `MCTestI_*` et sont Ã  supprimer ensuite, ainsi que `fixtures/media/Multicam_Export`.
 - `py -3.13 resolve-bridge/roundtrip.py <plan.json>` : reconstruit un plan dans Resolve, le relit et affiche `ROUNDTRIP: PASS` (projet de test supprimÃ© Ã  la fin).
 - Checklist de recette : [docs/CHECKLIST.md](docs/CHECKLIST.md).
+
+## Version portable (à partager)
+
+`npm run package` construit un dossier autonome, sans rien à installer, plus son zip :
+`Bureau\MulticamSwitcher-portable\` (environ 575 Mo, zip d'environ 230 Mo).
+
+- Contenu : l'app, ffmpeg/ffprobe (copiés depuis `C:\ffmpeg`, avec leur licence GPL) et un Python 3.13 « embeddable »
+  (téléchargé depuis python.org, signature Authenticode vérifiée) pour le pont Resolve. Mode d'emploi : `LISEZMOI.txt`.
+- GPU : proxys en NVENC (NVIDIA), sinon AMF (AMD), sinon x264 logiciel, au premier profil qui marche.
+- Export : création automatique du projet avec Resolve **Studio** 20 (scripting externe = Local) ; avec la version
+  gratuite, import manuel du `.otio`.
+- Vérification : `node scripts/e2e-fixtures.mjs --export --exe "<dossier>\Multicam Switcher.exe"`.

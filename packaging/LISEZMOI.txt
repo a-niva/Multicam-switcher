@@ -1,0 +1,75 @@
+MULTICAM SWITCHER (version portable)
+====================================
+
+Montage multicaméra simple : jusqu'à 4 vidéos, synchronisées automatiquement par le son.
+On choisit l'angle en direct avec les touches 1 à 4, puis on exporte vers DaVinci Resolve.
+
+
+INSTALLATION
+------------
+Rien à installer. Copier ce dossier où vous voulez (Bureau, Documents...) et lancer
+« Multicam Switcher.exe ».
+
+Au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur »
+(l'application n'est pas signée) : cliquer sur « Informations complémentaires »,
+puis « Exécuter quand même ».
+
+Configuration : Windows 10 ou 11 (64 bits). Toutes les cartes graphiques conviennent :
+NVIDIA et AMD sont accélérées, les autres passent en mode logiciel (plus lent).
+
+
+UTILISATION
+-----------
+1. Glisser 1 à 4 vidéos dans la fenêtre.
+   Elles doivent toutes avoir la même cadence (par exemple toutes en 25p, ou toutes en 23,976p).
+2. L'application prépare des copies légères (« proxys ») puis synchronise les angles
+   par le son. Une piste marquée « synchro incertaine » se corrige en la glissant
+   ou avec ses boutons ‹ › (une image à la fois).
+3. Lancer la lecture (Espace) et appuyer sur 1, 2, 3 ou 4 pour couper vers cet angle.
+   Un clic sur une vignette fait la même chose.
+4. Corriger : cliquer un segment de la piste « Montage » puis une touche 1 à 4 pour
+   changer son angle, ou glisser ses bords. Suppr supprime le segment sélectionné.
+5. « Exporter vers Resolve ».
+
+Le travail est enregistré automatiquement. « Rouvrir le dernier projet » le retrouve.
+
+Raccourcis :
+  Espace           lecture / pause
+  1 à 4            couper vers l'angle (ou changer l'angle du segment sélectionné)
+  ← →              une image avant / arrière (Maj : une seconde)
+  Suppr            supprimer le segment sélectionné
+  Ctrl+Z / Ctrl+Y  annuler / rétablir
+  Échap            désélectionner
+
+
+EXPORT VERS DAVINCI RESOLVE
+---------------------------
+L'export crée un dossier « Multicam_Export » à côté de la vidéo de l'angle 1, avec :
+  - un projet Resolve tout prêt et le fichier .drp : pistes V1 à V4 (chaque angle complet,
+    synchronisé), V5 « MONTAGE » (les angles choisis) et A1 à A4 (le son de chaque angle) ;
+  - un fichier .otio de secours.
+
+Création automatique du projet : il faut DaVinci Resolve STUDIO (version payante) 20,
+installé à l'emplacement par défaut, avec dans Resolve :
+  Préférences > Système > Général > « External scripting using » = Local
+Resolve est lancé tout seul si besoin.
+
+Avec la version GRATUITE de Resolve, la création automatique n'est pas possible.
+Utiliser le fichier .otio : dans Resolve, File > Import > Timeline, choisir le .otio
+du dossier Multicam_Export, puis laisser Resolve importer les clips.
+
+Les vidéos d'origine ne sont jamais modifiées ni déplacées : la timeline Resolve
+pointe vers elles. Ne pas les renommer ou les déplacer après l'export.
+
+
+BON À SAVOIR
+------------
+- Les proxys sont stockés dans %LOCALAPPDATA%\MulticamSwitcher\cache (environ 1 à 2 Go
+  par heure de vidéo et par angle). On peut vider ce dossier sans risque quand le
+  montage est terminé.
+- Les projets sont dans %APPDATA%\MulticamSwitcher\projects.
+- Désinstaller = supprimer ce dossier (et les deux dossiers ci-dessus si on veut).
+
+
+Composants inclus : Electron, FFmpeg (licence GPL, voir resources\ffmpeg\LICENSE),
+Python 3.13 (licence PSF).

@@ -44,17 +44,26 @@ export function exportFolder(plan: TimelinePlan): string {
   return join(dirname(first.path), 'Multicam_Export');
 }
 
+/** Python 3.13 bundled with the portable app (resources\python\python.exe), if present. */
+export function bundledPython(resourcesPath: string | undefined = process.resourcesPath): string | null {
+  if (!resourcesPath) return null;
+  const exe = join(resourcesPath, 'python', 'python.exe');
+  return existsSync(exe) ? exe : null;
+}
+
 export function buildCommand(
   scriptPath: string,
   planPath: string,
   outDir: string,
-  baseEnv: NodeJS.ProcessEnv = process.env
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  pythonExe: string | null = bundledPython()
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   return {
-    command: 'py',
+    // Bundled embeddable Python 3.13 when packaged, else the system launcher `py -3.13`.
+    command: pythonExe ?? 'py',
     // MULTICAM_RESOLVE_PREFIX (tests only): name test projects <prefix>_<name>_<time>, not Multicam_...
     args: [
-      '-3.13', scriptPath, '--plan', planPath, '--out-dir', outDir,
+      ...(pythonExe ? [] : ['-3.13']), scriptPath, '--plan', planPath, '--out-dir', outDir,
       ...(baseEnv.MULTICAM_RESOLVE_PREFIX ? ['--prefix', baseEnv.MULTICAM_RESOLVE_PREFIX] : [])
     ],
     env: {

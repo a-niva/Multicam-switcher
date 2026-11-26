@@ -270,8 +270,9 @@ def run(plan_path, out_dir, prefix="Multicam", state=None, export_drp=True):
     progress("Connexion à Resolve", 0.05)
     resolve = connect()
     if resolve is None:
-        raise BuildError("Resolve ne répond pas au scripting externe après 90 s (Préférences > Système > "
-                         "Général > External scripting using = Local)")
+        raise BuildError("Resolve ne répond pas au scripting externe après 90 s (il faut DaVinci Resolve "
+                         "Studio, avec Préférences > Système > Général > External scripting using = Local ; "
+                         "la version gratuite ne le permet pas)")
     tl, mpi = build(resolve, plan, plan_dir, prefix, state)
 
     progress("Vérification de la timeline", 0.8)

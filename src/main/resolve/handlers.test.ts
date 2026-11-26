@@ -160,3 +160,17 @@ describe('exportBaseName', () => {
     expect(exportBaseName(' .. ')).toBe('Projet');
   });
 });
+
+describe('buildCommand with the bundled Python (portable app)', () => {
+  it('runs resources\\python\\python.exe directly, without the py launcher flag', () => {
+    const exe = 'C:\\App\\resources\\python\\python.exe';
+    const cmd = buildCommand('s.py', 'p.json', 'out', {}, exe);
+    expect(cmd.command).toBe(exe);
+    expect(cmd.args).toEqual(['s.py', '--plan', 'p.json', '--out-dir', 'out']);
+  });
+  it('falls back to `py -3.13` when no bundled Python exists', () => {
+    const cmd = buildCommand('s.py', 'p.json', 'out', {}, null);
+    expect(cmd.command).toBe('py');
+    expect(cmd.args.slice(0, 2)).toEqual(['-3.13', 's.py']);
+  });
+});

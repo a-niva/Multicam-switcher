@@ -2,7 +2,7 @@
 // Not part of `npm run check` (it runs ffmpeg, Electron and optionally Resolve).
 //
 //   npm run build
-//   node scripts/e2e-fixtures.mjs [--export] [--shots docs/screens]
+//   node scripts/e2e-fixtures.mjs [--export] [--shots docs/screens] [--exe "<portable>\Multicam Switcher.exe"]
 //
 // Uses a temporary --user-data-dir and MULTICAM_DATA_DIR (nothing written to %APPDATA% or
 // %LOCALAPPDATA%). With --export it clicks "Exporter vers Resolve" (Resolve projects are named
@@ -33,8 +33,11 @@ const check = (ok, label) => {
 };
 
 // ---------- launch ----------
-const electron = join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
-const app = spawn(electron, [ROOT, `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(tmp, 'ud')}`], {
+// --exe <path>: drive a packaged build (e.g. the portable "Multicam Switcher.exe") instead of the repo.
+const exe = args.includes('--exe') ? resolve(args[args.indexOf('--exe') + 1]) : null;
+const electron = exe ?? join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const appArgs = [...(exe ? [] : [ROOT]), `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(tmp, 'ud')}`];
+const app = spawn(electron, appArgs, {
   env: { ...process.env, MULTICAM_DATA_DIR: dataDir, MULTICAM_RESOLVE_PREFIX: 'MCTestI', ELECTRON_RENDERER_URL: '' },
   stdio: ['ignore', 'pipe', 'pipe']
 });

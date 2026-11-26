@@ -10,7 +10,29 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "check": "npm run typecheck && vitest run"
+    "check": "npm run typecheck && vitest run",
+    "package": "powershell -ExecutionPolicy Bypass -File scripts/package-portable.ps1"
+  },
+  "build": {
+    "appId": "com.multicam.switcher",
+    "productName": "Multicam Switcher",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "resolve-bridge/multicam_build.py", "to": "resolve-bridge/multicam_build.py" },
+      { "from": "vendor/ffmpeg", "to": "ffmpeg" },
+      { "from": "vendor/python", "to": "python" }
+    ],
+    "asar": true,
+    "win": {
+      "target": "dir",
+      "signAndEditExecutable": false
+    }
   },
   "dependencies": {
     "fft.js": "^4.0.4",
@@ -24,6 +46,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",

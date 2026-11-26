@@ -7,12 +7,16 @@ import { delimiter, join } from 'node:path';
 const FALLBACK_DIR = 'C:\\ffmpeg\\bin';
 const resolved = new Map<string, string>();
 
-/** Absolute path of ffmpeg/ffprobe: first match in PATH, then C:\ffmpeg\bin, else the bare name. */
+/**
+ * Absolute path of ffmpeg/ffprobe: copy bundled with the portable app (resources\ffmpeg),
+ * then PATH, then C:\ffmpeg\bin, else the bare name.
+ */
 export function toolPath(name: 'ffmpeg' | 'ffprobe'): string {
   const cached = resolved.get(name);
   if (cached) return cached;
   const exe = process.platform === 'win32' ? `${name}.exe` : name;
-  const dirs = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), FALLBACK_DIR];
+  const bundled = process.resourcesPath ? [join(process.resourcesPath, 'ffmpeg')] : [];
+  const dirs = [...bundled, ...(process.env.PATH ?? '').split(delimiter).filter(Boolean), FALLBACK_DIR];
   const found = dirs.map((d) => join(d.replace(/^"|"$/g, ''), exe)).find((p) => existsSync(p)) ?? name;
   resolved.set(name, found);
   return found;

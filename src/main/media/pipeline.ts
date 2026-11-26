@@ -68,19 +68,37 @@ function failure(step: string, res: { code: number; stderr: string }): Error {
   return new Error(`${step} a échoué (ffmpeg code ${res.code}${detail ? ` : ${detail}` : ''}).`);
 }
 
-function proxyArgs(src: string, media: MediaInfo, out: string, nvenc: boolean): string[] {
+/**
+ * Proxy encoder profiles, tried in order until one encodes a frame:
+ * NVIDIA (CUDA decode + NVENC), AMD (AMF; no -hwaccel because AMF would derive its context from
+ * the default D3D11 adapter, which fails on mixed NVIDIA/AMD machines), then software x264 with
+ * generic Windows hardware decode (d3d11va, any GPU), then pure software.
+ */
+export const PROXY_PROFILES = [
+  {
+    name: 'nvenc',
+    input: ['-hwaccel', 'cuda'],
+    video: ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '23', '-b:v', '6M', '-maxrate', '10M']
+  },
+  { name: 'amf', input: [], video: ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '22', '-qp_p', '24'] },
+  { name: 'x264-d3d11va', input: ['-hwaccel', 'd3d11va'], video: ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23'] },
+  { name: 'x264', input: [], video: ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23'] }
+] as const;
+type ProxyProfile = (typeof PROXY_PROFILES)[number];
+
+/** Index of the first profile that worked on this machine (skips known failures on later clips). */
+let firstWorkingProfile = 0;
+
+export function proxyArgs(src: string, media: MediaInfo, out: string, profile: ProxyProfile): string[] {
   const { num, den } = media.fps;
-  const video = nvenc
-    ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '23', '-b:v', '6M', '-maxrate', '10M']
-    : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23'];
   return [
-    ...(nvenc ? ['-hwaccel', 'cuda'] : []),
+    ...profile.input,
     '-i', src,
     '-map', '0:v:0',
     ...(media.hasAudio ? ['-map', '0:a:0', '-c:a', 'aac', '-b:a', '160k'] : []),
     '-vf', 'scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:-1:-1,setsar=1,format=yuv420p',
     '-fps_mode', 'cfr', '-r', `${num}/${den}`,
-    ...video,
+    ...profile.video,
     '-g', '12', '-bf', '0',
     '-movflags', '+faststart', '-write_tmcd', '0', '-f', 'mp4', out
   ];
@@ -129,14 +147,17 @@ export async function buildCache(
   }
   report(AUDIO_SHARE);
 
-  // 2. proxy.mp4: NVENC, or libx264 if NVENC fails before encoding any frame.
+  // 2. proxy.mp4: first profile that encodes at least one frame (NVIDIA, AMD, then software).
   const tmp = join(dir, `${PROXY}.part`);
   const toBar = (f: number) => report(AUDIO_SHARE + f * (1 - AUDIO_SHARE));
-  let res = await ffmpeg(proxyArgs(media.path, media, tmp, true), totalSec, toBar);
-  if (res.code !== 0 && res.frames === 0) {
-    res = await ffmpeg(proxyArgs(media.path, media, tmp, false), totalSec, toBar);
+  let i = firstWorkingProfile;
+  let res = await ffmpeg(proxyArgs(media.path, media, tmp, PROXY_PROFILES[i]), totalSec, toBar);
+  while (res.code !== 0 && res.frames === 0 && i < PROXY_PROFILES.length - 1) {
+    i++;
+    res = await ffmpeg(proxyArgs(media.path, media, tmp, PROXY_PROFILES[i]), totalSec, toBar);
   }
   if (res.code !== 0) throw failure('La création du proxy', res);
+  firstWorkingProfile = i;
   await rename(tmp, join(dir, PROXY));
 
   // 3. meta.json last: its presence marks the folder as complete.
