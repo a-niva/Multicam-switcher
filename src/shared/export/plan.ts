@@ -16,12 +16,10 @@
 //                                      recIn: seg.start + shift }  (offset = un-normalized angle offset)
 //                                    Segment parts where the angle's clip is out of range are trimmed
 //                                    (left as a gap), never extended past the clip.
-//     audio 1..4 "Cam 1".."Cam 4"  : same items as the matching Vk.
+//     audio 1..4 "Cam 1".."Cam 4"  : same items as the matching Vk, only for clips with audio.
 //   Tracks for absent angles exist with no items, so V5 is always video index 5.
 // - All frames are integers at plan.fps; srcIn/srcOut are relative to the clip's first frame
 //   (frame 0 = first frame of the file, NOT its start timecode); srcOut is EXCLUSIVE.
-//
-// TODO lot B: golden test (2 angles, 3 cuts, negative offset, 23.976 fps) + edge cases.
 
 import type { AngleId, Project, TimelinePlan } from '../types';
 import { projectDurationFrames, toSegments } from '../edit/cuts';
@@ -36,9 +34,9 @@ export function buildTimelinePlan(project: Project): TimelinePlan {
   const shifted = angles.map((a) => ({ ...a, offsetFrames: a.offsetFrames + shift }));
   const durationFrames = projectDurationFrames(shifted);
 
-  const camItems = (id: AngleId): Item[] =>
+  const camItems = (id: AngleId, audio = false): Item[] =>
     shifted
-      .filter((a) => a.id === id)
+      .filter((a) => a.id === id && a.media.durationFrames > 0 && (!audio || a.media.hasAudio))
       .map((a) => ({ angle: a.id, srcIn: 0, srcOut: a.media.durationFrames, recIn: a.offsetFrames }));
 
   const montage: Item[] = [];
@@ -57,7 +55,7 @@ export function buildTimelinePlan(project: Project): TimelinePlan {
   const tracks: Track[] = [
     ...ids.map((id) => ({ kind: 'video' as const, index: id, name: `Cam ${id}`, items: camItems(id) })),
     { kind: 'video', index: 5, name: 'MONTAGE', items: montage },
-    ...ids.map((id) => ({ kind: 'audio' as const, index: id, name: `Cam ${id}`, items: camItems(id) }))
+    ...ids.map((id) => ({ kind: 'audio' as const, index: id, name: `Cam ${id}`, items: camItems(id, true) }))
   ];
 
   return {
