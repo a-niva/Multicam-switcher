@@ -26,17 +26,40 @@ export interface FileGroup {
 
 export type GroupRule = 'folder' | 'camera' | 'prefix' | 'single';
 
-/** Parent folder, lower case, "\" separators (Windows paths are case-insensitive). */
-export function folderKey(path: string): string {
+/** DCF sub-folders that cameras create on their own (100CANON, 101CANON, 100MSDCF, 101_PANA...). */
+const DCF_SUBFOLDER = /^\d{3}[A-Z0-9_]{5}$/i;
+
+/**
+ * Folders of the file's camera: its parent folders, without a trailing DCF sub-folder, so that
+ * DCIM\100CANON and DCIM\101CANON (one camera that rolled over to a new folder) stay together.
+ */
+function cameraFolders(path: string): string[] {
   const parts = path.replace(/\//g, '\\').split('\\');
   parts.pop();
-  return parts.join('\\').toLowerCase();
+  if (parts.length > 1 && DCF_SUBFOLDER.test(parts[parts.length - 1])) parts.pop();
+  return parts;
 }
 
-/** Name of the parent folder, original case. */
+/** Camera folder, lower case, "\" separators (Windows paths are case-insensitive). */
+export function folderKey(path: string): string {
+  return cameraFolders(path).join('\\').toLowerCase();
+}
+
+/** Folders a camera creates itself on its card (Canon DCIM, Sony PRIVATE\M4ROOT\CLIP, AVCHD...). */
+const CARD_FOLDERS = new Set(['DCIM', 'PRIVATE', 'M4ROOT', 'CLIP', 'AVCHD', 'BDMV', 'STREAM', 'XDROOT', 'CONTENTS', 'VIDEO']);
+
+/**
+ * Name shown for a camera: the first folder above the card's own folders, e.g. "Canon" for
+ * Canon\DCIM\100CANON and "Sony" for Sony\PRIVATE\M4ROOT\CLIP; else the parent folder.
+ */
 export function folderName(path: string): string {
-  const parts = path.split(/[\\/]/);
-  return parts.length >= 2 ? parts[parts.length - 2] : '';
+  const parts = cameraFolders(path);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    if (!p || p.endsWith(':')) break;
+    if (!CARD_FOLDERS.has(p.toUpperCase())) return p;
+  }
+  return parts[parts.length - 1] ?? '';
 }
 
 export function baseName(path: string): string {

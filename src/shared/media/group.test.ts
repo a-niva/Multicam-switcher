@@ -5,6 +5,18 @@ import { groupFiles, namePrefix, planImport, refusedMessage, sortCameraFiles, ty
 const names = (fs: ImportFile[]) => fs.map((f) => f.path.split('\\').pop());
 
 describe('groupFiles', () => {
+  it('keeps DCIM\\100CANON and DCIM\\101CANON as one camera, named after the card folder', () => {
+    const { groups } = groupFiles([
+      { path: 'D:\\Concert\\Canon\\DCIM\\100CANON\\MVI_0998.MP4' },
+      { path: 'D:\\Concert\\Canon\\DCIM\\101CANON\\MVI_0001.MP4' },
+      { path: 'D:\\Concert\\Sony\\PRIVATE\\M4ROOT\\CLIP\\C0001.MP4' }
+    ]);
+    expect(groups.map((g) => [g.label, g.files.length])).toEqual([
+      ['Canon', 2],
+      ['Sony', 1]
+    ]);
+  });
+
   it('1. one camera per parent folder (card folders)', () => {
     const { rule, groups } = groupFiles([
       { path: 'D:\\Concert\\cam2\\C0002.MP4' },
