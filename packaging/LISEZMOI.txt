@@ -23,7 +23,9 @@ UTILISATION
 1. Glisser 1 à 4 vidéos dans la fenêtre.
    Elles doivent toutes avoir la même cadence (par exemple toutes en 25p, ou toutes en 23,976p).
 2. L'application prépare des copies légères (« proxys ») puis synchronise les angles
-   par le son. Une piste marquée « synchro incertaine » se corrige en la glissant
+   par le son. Elle choisit seule la piste audio la plus exploitable de chaque fichier
+   (une piste muette est ignorée), prend comme référence l'angle au son le plus long, et
+   recale un angle difficile en passant par un autre angle déjà synchronisé. Une piste marquée « synchro incertaine » se corrige en la glissant
    ou avec ses boutons ‹ › (une image à la fois).
 3. Lancer la lecture (Espace) et appuyer sur 1, 2, 3 ou 4 pour couper vers cet angle.
    Un clic sur une vignette fait la même chose.

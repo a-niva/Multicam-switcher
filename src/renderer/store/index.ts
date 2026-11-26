@@ -14,6 +14,7 @@ import type { Angle, AngleId, Project } from '../../shared/types';
 import { ANGLE_IDS } from '../../shared/types';
 import * as edit from '../../shared/edit/cuts';
 import { lagToFrames, normalizeOffsets } from '../../shared/sync/correlate';
+import { pickReference, resolveSync, strongAngles, weakAngles, type PairResult } from '../../shared/sync/smart';
 import { buildTimelinePlan } from '../../shared/export/plan';
 import { computeSync } from '../workers/syncClient';
 import { applySnapshot, pushPast, takeSnapshot, type Snapshot } from './history';
@@ -334,15 +335,26 @@ export const useStore = create<Store>()((set, get) => {
       const p0 = get().project;
       if (!p0 || p0.syncLocked || get().syncing) return;
       const candidates = p0.angles.filter((a) => a.media.hasAudio && a.proxy.syncPcmPath);
-      const ref = candidates.find((a) => a.id === 1) ?? candidates[0];
-      const others = candidates.filter((a) => a !== ref);
-      if (!ref || others.length === 0) return;
+      if (candidates.length < 2) return;
       set({ syncing: true });
       try {
         const read = async (a: Angle) => new Int16Array(await api().media.readSyncPcm(a.proxy.syncPcmPath!));
-        const refPcm = await read(ref);
-        const otherPcm = await Promise.all(others.map(async (a) => ({ id: a.id, pcm: await read(a) })));
-        const results = await computeSync({ ref: refPcm, others: otherPcm });
+        const pcms = new Map(await Promise.all(candidates.map(async (a) => [a.id, await read(a)] as const)));
+        // Reference = longest audio (not always angle 1); then every other angle against it.
+        const refId = pickReference(candidates.map((a) => ({ id: a.id, samples: pcms.get(a.id)!.length })));
+        const ref = candidates.find((a) => a.id === refId) ?? candidates[0];
+        const others = candidates.filter((a) => a !== ref);
+        const direct: PairResult[] = (
+          await computeSync({ ref: pcms.get(ref.id)!, others: others.map((a) => ({ id: a.id, pcm: pcms.get(a.id)! })) })
+        ).map((r) => ({ ...r, against: ref.id }));
+        // Weak angles get a second chance against each well-synced angle (chained lag).
+        const weak = weakAngles(direct);
+        const relays: PairResult[] = [];
+        for (const s of weak.length ? strongAngles(direct) : []) {
+          const res = await computeSync({ ref: pcms.get(s)!, others: weak.map((id) => ({ id, pcm: pcms.get(id)! })) });
+          relays.push(...res.map((r) => ({ ...r, against: s })));
+        }
+        const results = resolveSync(ref.id, direct, relays);
 
         const p = get().project;
         if (!p || p.syncLocked) return;

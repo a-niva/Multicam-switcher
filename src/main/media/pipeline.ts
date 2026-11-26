@@ -47,6 +47,36 @@ export async function readCache(dir: string): Promise<MediaInfo | null> {
   }
 }
 
+/** `mean_volume: -23.4 dB` from ffmpeg's volumedetect output; -Infinity if absent (silent/unreadable). */
+export function parseMeanVolume(stderr: string): number {
+  const m = /mean_volume:\s*(-?[\d.]+|-inf)\s*dB/i.exec(stderr);
+  if (!m || m[1].toLowerCase() === '-inf') return -Infinity;
+  return Number(m[1]);
+}
+
+/**
+ * Index N (for `0:a:N`) of the loudest audio stream, measured on the first 2 minutes.
+ * Cameras with several tracks (e.g. a dead channel or an unplugged mic on track 1) sync on the
+ * one that actually carries sound. Single-stream files skip the measurement.
+ */
+export async function loudestAudioStream(path: string, count: number): Promise<number> {
+  if (count <= 1) return 0;
+  let best = 0;
+  let bestDb = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const res = await run(toolPath('ffmpeg'), [
+      '-hide_banner', '-nostdin', '-nostats', '-t', '120', '-i', path,
+      '-map', `0:a:${i}`, '-af', 'volumedetect', '-f', 'null', '-'
+    ]);
+    const db = parseMeanVolume(res.stderr);
+    if (db > bestDb) {
+      bestDb = db;
+      best = i;
+    }
+  }
+  return best;
+}
+
 /** Runs ffmpeg with `-progress pipe:1`, reporting a [0, 1] fraction. Returns code, stderr and frames seen. */
 async function ffmpeg(args: string[], totalSec: number, onFraction: (f: number) => void) {
   let frames = 0;
@@ -89,13 +119,13 @@ type ProxyProfile = (typeof PROXY_PROFILES)[number];
 /** Index of the first profile that worked on this machine (skips known failures on later clips). */
 let firstWorkingProfile = 0;
 
-export function proxyArgs(src: string, media: MediaInfo, out: string, profile: ProxyProfile): string[] {
+export function proxyArgs(src: string, media: MediaInfo, out: string, profile: ProxyProfile, audioIndex = 0): string[] {
   const { num, den } = media.fps;
   return [
     ...profile.input,
     '-i', src,
     '-map', '0:v:0',
-    ...(media.hasAudio ? ['-map', '0:a:0', '-c:a', 'aac', '-b:a', '160k'] : []),
+    ...(media.hasAudio ? ['-map', `0:a:${audioIndex}`, '-c:a', 'aac', '-b:a', '160k'] : []),
     '-vf', 'scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:-1:-1,setsar=1,format=yuv420p',
     '-fps_mode', 'cfr', '-r', `${num}/${den}`,
     ...profile.video,
@@ -125,14 +155,16 @@ export async function buildCache(
   };
   report(0);
 
-  // 1. sync.pcm (8 kHz mono s16le, sample 0 = frame 0) and peaks.bin.
+  // 1. sync.pcm (8 kHz mono s16le, sample 0 = frame 0) and peaks.bin, from the loudest audio stream.
+  const streams = probe.audioDelaysSec?.length ?? (media.hasAudio ? 1 : 0);
+  const audioIndex = media.hasAudio ? await loudestAudioStream(media.path, streams) : 0;
   if (media.hasAudio) {
-    const d = probe.audioDelaySec;
+    const d = probe.audioDelaysSec?.[audioIndex] ?? probe.audioDelaySec;
     const align = d > 0.0005 ? [`adelay=${Math.round(d * 1000)}:all=1`]
       : d < -0.0005 ? [`atrim=start=${-d}`, 'asetpts=PTS-STARTPTS'] : [];
     const tmp = join(dir, `${PCM}.part`);
     const res = await ffmpeg(
-      ['-i', media.path, '-map', '0:a:0', '-vn', '-sn', '-dn',
+      ['-i', media.path, '-map', `0:a:${audioIndex}`, '-vn', '-sn', '-dn',
         ...(align.length ? ['-af', align.join(',')] : []),
         '-ac', '1', '-ar', '8000', '-f', 's16le', tmp],
       totalSec,
@@ -151,10 +183,10 @@ export async function buildCache(
   const tmp = join(dir, `${PROXY}.part`);
   const toBar = (f: number) => report(AUDIO_SHARE + f * (1 - AUDIO_SHARE));
   let i = firstWorkingProfile;
-  let res = await ffmpeg(proxyArgs(media.path, media, tmp, PROXY_PROFILES[i]), totalSec, toBar);
+  let res = await ffmpeg(proxyArgs(media.path, media, tmp, PROXY_PROFILES[i], audioIndex), totalSec, toBar);
   while (res.code !== 0 && res.frames === 0 && i < PROXY_PROFILES.length - 1) {
     i++;
-    res = await ffmpeg(proxyArgs(media.path, media, tmp, PROXY_PROFILES[i]), totalSec, toBar);
+    res = await ffmpeg(proxyArgs(media.path, media, tmp, PROXY_PROFILES[i], audioIndex), totalSec, toBar);
   }
   if (res.code !== 0) throw failure('La création du proxy', res);
   firstWorkingProfile = i;

@@ -11,6 +11,8 @@ export interface ProbeResult {
   media: MediaInfo;
   /** Audio start minus video start, in seconds (used to align sync.pcm sample 0 with frame 0). */
   audioDelaySec: number;
+  /** Same delay for every audio stream, in stream order (index = N of `0:a:N`). */
+  audioDelaysSec?: number[];
 }
 
 interface FfStream {
@@ -115,8 +117,13 @@ export function parseProbe(json: unknown, path: string): ProbeResult {
     normalizeTimecode(video.tags?.timecode) ??
     streams.map((s) => normalizeTimecode(s.tags?.timecode)).find((tc) => tc !== undefined);
 
-  const audio = streams.find((s) => s.codec_type === 'audio');
-  const delay = audio ? Number(audio.start_time ?? 0) - Number(video.start_time ?? 0) : 0;
+  const audios = streams.filter((s) => s.codec_type === 'audio');
+  const audio = audios[0];
+  const delayOf = (s: FfStream) => {
+    const d = Number(s.start_time ?? 0) - Number(video.start_time ?? 0);
+    return Number.isFinite(d) ? d : 0;
+  };
+  const delay = audio ? delayOf(audio) : 0;
   const codec = video.codec_name ?? 'unknown';
 
   const media: MediaInfo = {
@@ -130,7 +137,7 @@ export function parseProbe(json: unknown, path: string): ProbeResult {
     hasAudio: audio !== undefined,
     ...(startTimecode ? { startTimecode } : {})
   };
-  return { media, audioDelaySec: Number.isFinite(delay) ? delay : 0 };
+  return { media, audioDelaySec: delay, audioDelaysSec: audios.map(delayOf) };
 }
 
 /** Runs ffprobe on a file. Throws MediaError with a French sentence. */
