@@ -246,6 +246,22 @@ try {
   const finalProject = p;
   console.log(`     final cuts: ${JSON.stringify(finalProject.cuts)}`);
 
+  // Reload the window: empty state, then "Rouvrir le dernier projet".
+  await cdp('Page.reload');
+  await until('empty state after reload', () => text('.drop-label'), 20000);
+  const link = await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText === 'Rouvrir le dernier projet');
+    const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await click(link.x, link.y);
+  await until('reopened', async () => (await evaluate(`document.querySelectorAll('.tile video').length`)) === 4, 20000);
+  await sleep(1500);
+  const reopened = savedProject();
+  check(
+    JSON.stringify(reopened.cuts) === JSON.stringify(finalProject.cuts) &&
+      JSON.stringify(reopened.angles.map((a) => a.offsetFrames)) === JSON.stringify(want) &&
+      (await text('.tl-lock')) === 'Synchro verrouillée',
+    '"Rouvrir le dernier projet" restores cuts, offsets and lock'
+  );
+
   // ---------- c. export ----------
   if (doExport) {
     const btn = await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText === 'Exporter vers Resolve');

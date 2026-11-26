@@ -97,3 +97,11 @@ Tous les projets `P0_Spike_*` ont été supprimés (`spikes/cleanup.py` : 5 proj
 - Installer et figer Python 3.13 comme interpréteur du pont Resolve (lot E : appeler `py -3.13`, pas `python`).
 - Le lot E doit vérifier avec les vrais fichiers de l'A7 III et de l'EOS RP : l'audio (nombre de canaux et type de piste à créer, stéréo ou autre), l'éventuelle cadence 23,976 ou 29,97 (valeur de `timelineFrameRate` et TC non-drop dans l'OTIO), et le fait que `Frames` côté Resolve correspond bien à `durationFrames` côté ffprobe.
 - L'instabilité 2 (audio placé en vidéo) n'est pas expliquée. Il faut la surveiller avec la relecture.
+
+## Lot I : faits établis à l'intégration (2026-11-26)
+
+- **Contrat** : `ProxyInfo.errorKind` (`'missing'` : fichier absent ou refusé, action « Relocaliser » ; `'failed'` : création du proxy échouée, action « Réessayer »), rempli par `src/main/media` (aussi sur `MediaAddResult.rejected[]`).
+- **Variables d'environnement de test** : `MULTICAM_DATA_DIR` redirige projets, jobs et cache dans un seul dossier ; `MULTICAM_RESOLVE_PREFIX` nomme les projets Resolve `<préfixe>_<nom>_<date>` au lieu de `Multicam_...`.
+- **Chromium** : `disable-features=CalculateNativeWinOcclusion`, sinon `requestAnimationFrame` (horloge, lecture) s'arrête quand la fenêtre est recouverte.
+- **Export = ce que montre l'app** : après la synchro auto, les offsets sont normalisés (le plus tôt à 0), donc `buildTimelinePlan` n'applique aucun décalage. Si une piste a été glissée avant 0, le plan décale tout (pistes et coupes) du même `shift` ; l'image projet `f` de l'app devient l'image `f + shift` de la timeline, avec le même angle et la même image source. Vérifié image par image (`src/renderer/store/export.test.ts`, `scripts/e2e-fixtures.mjs`).
+- **Mesures sur les fixtures** (app construite, `scripts/e2e-fixtures.mjs --export`) : proxys + synchro en 1,5 s, offsets `[112, 149, 0, 362]` exacts, confiances 11,95 / 11,58 / 10,59 (seuil 2) ; export vers Resolve Studio 20.0.0.49 en 2 s, `roundtrip.py` : `ROUNDTRIP: PASS` (V1–V5 et A1–A4, 15 items).

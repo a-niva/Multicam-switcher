@@ -90,4 +90,14 @@ describe('store', () => {
     mock.emitMediaProgress({ path, proxy: { status: 'running', progress: 0.4 } });
     expect(s().project!.angles[0].proxy.progress).toBe(0.4);
   });
+
+  it('marks a missing file for "Relocaliser" (errorKind from media:add)', async () => {
+    useStore.setState({ project: makeProject({ angles: 2 }) });
+    mock.api.media.add = vi.fn(async () => ({
+      angles: [],
+      rejected: [{ path: s().project!.angles[1].media.path, reason: 'Fichier introuvable.', errorKind: 'missing' as const }]
+    }));
+    await s().retryAngle(2);
+    expect(s().project!.angles[1].proxy).toMatchObject({ status: 'error', errorKind: 'missing' });
+  });
 });
