@@ -14,9 +14,11 @@ export function ProgramView() {
   useEffect(() => startEngine(canvasRef.current!), []);
 
   return (
-    <div className="program" data-angle={active ?? undefined}>
-      <canvas ref={canvasRef} width={960} height={540} />
-      {active && <span className="badge">{active}</span>}
+    <div className="program">
+      <div className="frame" data-angle={active ?? undefined}>
+        <canvas ref={canvasRef} width={960} height={540} />
+        {active && <span className="badge">{active}</span>}
+      </div>
     </div>
   );
 }

@@ -26,15 +26,22 @@ export interface SynthPcmOptions {
   sampleRate?: number;
 }
 
-/** 32-bit integer hash of (seed, i) -> [0, 1). */
+/** mulberry32 output function: a well-mixed 32-bit value of a 32-bit counter. */
+function mulberry32(state: number): number {
+  let t = state | 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return (t ^ (t >>> 14)) >>> 0;
+}
+
+/**
+ * Random-access PRNG: value i of the mulberry32 stream of `seed`, in [0, 1).
+ * The seed is mixed first, so streams of different seeds are unrelated (no shared structure
+ * across seeds or at fixed lags, unlike a single multiply/xor hash of i and seed).
+ */
 function hash01(seed: number, i: number): number {
-  let h = (Math.imul(i | 0, 0x9e3779b1) ^ Math.imul(seed | 0, 0x85ebca77)) >>> 0;
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x7feb352d) >>> 0;
-  h ^= h >>> 15;
-  h = Math.imul(h, 0x846ca68b) >>> 0;
-  h ^= h >>> 16;
-  return h / 4294967296;
+  const base = mulberry32(Math.imul(seed | 0, 0x9e3779b9) ^ 0x2545f491);
+  return mulberry32((base + Math.imul(i | 0, 0x6d2b79f5)) | 0) / 4294967296;
 }
 
 /** Scene value in [-1, 1] at absolute sample j. */

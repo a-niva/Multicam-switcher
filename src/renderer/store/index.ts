@@ -156,7 +156,12 @@ function mergeAddResult(project: Project, res: MediaAddResult, paths: Map<AngleI
     const rej = res.rejected.find((r) => r.path === paths.get(a.id));
     return {
       ...a,
-      proxy: { status: 'error' as const, progress: 0, error: rej?.reason ?? 'Fichier illisible.' }
+      proxy: {
+        status: 'error' as const,
+        progress: 0,
+        error: rej?.reason ?? 'Fichier illisible.',
+        errorKind: rej?.errorKind ?? 'failed'
+      }
     };
   });
   return { ...project, angles };
@@ -198,7 +203,7 @@ export const useStore = create<Store>()((set, get) => {
     try {
       res = await api().media.add({ items, fps: p0.fps });
     } catch (e) {
-      res = { angles: [], rejected: items.map((i) => ({ path: i.path, reason: errorText(e) })) };
+      res = { angles: [], rejected: items.map((i) => ({ path: i.path, reason: errorText(e), errorKind: 'failed' as const })) };
     }
     const p = get().project;
     if (!p) return;
@@ -354,7 +359,12 @@ export const useStore = create<Store>()((set, get) => {
         });
         const { offsets, shift } = normalizeOffsets(raw.map((a) => a.offsetFrames));
         const angles = raw.map((a, i) => ({ ...a, offsetFrames: offsets[i] }));
-        const cuts = edit.normalize(p.cuts.map((c) => ({ ...c, frame: c.frame === 0 ? 0 : c.frame + shift })));
+        let cuts = edit.normalize(p.cuts.map((c) => ({ ...c, frame: c.frame === 0 ? 0 : c.frame + shift })));
+        if (cuts.length === 1) {
+          // Untouched montage: open on an angle that is actually filming at frame 0 (else black).
+          const first = angles.find((a) => a.id === cuts[0].angle && a.offsetFrames === 0) ?? angles.find((a) => a.offsetFrames === 0);
+          if (first) cuts = [{ frame: 0, angle: first.id }];
+        }
         commit({ ...p, angles, cuts }, { message: null });
       } catch (e) {
         set({ message: `Synchro automatique impossible : ${errorText(e)}` });

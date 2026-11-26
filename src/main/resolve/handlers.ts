@@ -52,7 +52,11 @@ export function buildCommand(
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   return {
     command: 'py',
-    args: ['-3.13', scriptPath, '--plan', planPath, '--out-dir', outDir],
+    // MULTICAM_RESOLVE_PREFIX (tests only): name test projects <prefix>_<name>_<time>, not Multicam_...
+    args: [
+      '-3.13', scriptPath, '--plan', planPath, '--out-dir', outDir,
+      ...(baseEnv.MULTICAM_RESOLVE_PREFIX ? ['--prefix', baseEnv.MULTICAM_RESOLVE_PREFIX] : [])
+    ],
     env: {
       ...baseEnv,
       RESOLVE_SCRIPT_API,
