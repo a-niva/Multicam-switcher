@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { installMockApi, makeProject, synthPcm, type MockApi } from '../../../test/helpers';
 import { angleAt } from '../../shared/edit/cuts';
+import { allClips, clipAt } from '../../shared/project';
 import type { Project, TimelinePlan } from '../../shared/types';
 import { initStore, resetStore, selectDuration, useStore } from './index';
 
@@ -26,25 +27,27 @@ async function exportedPlan(): Promise<TimelinePlan> {
   return calls[calls.length - 1][0];
 }
 
-/** Frame by frame: app (cuts + offsets) vs plan (V5 items, Vk items). */
+/** Frame by frame: app (cuts + clip offsets) vs plan (V5 items, Vk items). */
 function expectPlanMatchesApp(p: Project, plan: TimelinePlan) {
-  const shift = -Math.min(...p.angles.map((a) => a.offsetFrames));
+  const shift = -Math.min(...allClips(p).map((c) => c.offsetFrames));
   for (const a of p.angles) {
     const vk = plan.tracks.find((t) => t.kind === 'video' && t.index === a.id)!;
-    expect(vk.items).toEqual([{ angle: a.id, srcIn: 0, srcOut: a.media.durationFrames, recIn: a.offsetFrames + shift }]);
+    expect(vk.items.map((it) => [plan.sources[it.source].id, it.srcIn, it.srcOut, it.recIn])).toEqual(
+      a.clips.map((c) => [c.id, 0, c.media.durationFrames, c.offsetFrames + shift])
+    );
   }
   const v5 = plan.tracks.find((t) => t.kind === 'video' && t.index === 5)!;
   const duration = selectDuration({ ...s(), project: p });
   for (let f = 0; f < duration; f++) {
     const angle = angleAt(p.cuts, f)!;
-    const a = p.angles.find((x) => x.id === angle)!;
-    const src = f - a.offsetFrames;
+    const clip = clipAt(p.angles.find((x) => x.id === angle), f);
     const item = v5.items.find((it) => it.recIn <= f + shift && f + shift < it.recIn + it.srcOut - it.srcIn);
-    if (src < 0 || src >= a.media.durationFrames) {
-      expect(item, `frame ${f}: angle ${angle} out of range, gap expected`).toBeUndefined();
+    if (!clip) {
+      expect(item, `frame ${f}: angle ${angle} not filming, gap expected`).toBeUndefined();
     } else {
-      expect(item?.angle, `frame ${f}`).toBe(angle);
-      expect(item!.srcIn + (f + shift - item!.recIn), `frame ${f}`).toBe(src);
+      expect(plan.sources[item!.source].id, `frame ${f}`).toBe(clip.id);
+      expect(plan.sources[item!.source].angle, `frame ${f}`).toBe(angle);
+      expect(item!.srcIn + (f + shift - item!.recIn), `frame ${f}`).toBe(f - clip.offsetFrames);
     }
   }
 }
@@ -55,13 +58,13 @@ describe('export matches the app', () => {
     const lags = { 1: 0, 2: 37, 3: -112, 4: 250 };
     const pcm: Record<string, Int16Array> = {};
     for (const a of project.angles) {
-      pcm[a.proxy.syncPcmPath!] = synthPcm({ offsetSamples: lags[a.id] * SAMPLES_PER_FRAME, noise: 0.02, seed: 5 });
+      pcm[a.clips[0].proxy.syncPcmPath!] = synthPcm({ offsetSamples: lags[a.id] * SAMPLES_PER_FRAME, noise: 0.02, seed: 5 });
     }
     setup(project, pcm);
 
     await s().runAutoSync();
     const synced = s().project!;
-    expect(synced.angles.map((a) => a.offsetFrames)).toEqual([112, 149, 0, 362]);
+    expect(synced.angles.map((a) => a.clips[0].offsetFrames)).toEqual([112, 149, 0, 362]);
     expect(synced.syncLocked).toBe(false);
 
     for (const [frame, angle] of [[160, 2], [230, 1], [380, 4], [450, 3], [520, 1], [640, 4]] as const) {

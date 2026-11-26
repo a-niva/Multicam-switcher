@@ -1,8 +1,12 @@
 // Pure playback rules (PLAN §5): project position -> clip time, video slaving, audible angle.
-// No DOM here, so everything is unit-tested.
+// No DOM here, so everything is unit-tested. One <video> per angle: it holds the clip of the
+// angle that covers the playhead (playerClip), black between two clips.
 
-import type { Angle, AngleId, Project, Rational } from '../../shared/types';
+import type { AngleId, Clip, Project, Rational } from '../../shared/types';
 import { seekTime } from '../../shared/time';
+import { clipAt, clipCovers } from '../../shared/project';
+
+export { playerClip } from '../../shared/project';
 
 /** Beyond this drift (in frames) a playing video is re-seeked; below it, its rate is nudged. */
 export const SEEK_THRESHOLD_FRAMES = 2;
@@ -14,13 +18,13 @@ const RATE_DEADBAND_FRAMES = 0.25;
 const PAUSED_TOLERANCE_S = 1e-3;
 
 /**
- * Time to give the <video> of `angle` to show project position `position` (frames, may be
+ * Time to give the <video> holding `clip` to show project position `position` (frames, may be
  * fractional while playing): (position - offsetFrames + 0.5) / fps. Null when the clip does
  * not cover that frame (the tile is black).
  */
-export function clipTime(position: number, angle: Angle, fps: Rational): number | null {
-  const local = position - angle.offsetFrames;
-  if (Math.floor(local) < 0 || Math.floor(local) >= angle.media.durationFrames) return null;
+export function clipTime(position: number, clip: Clip, fps: Rational): number | null {
+  const local = position - clip.offsetFrames;
+  if (Math.floor(local) < 0 || Math.floor(local) >= clip.media.durationFrames) return null;
   return seekTime(local, fps);
 }
 
@@ -47,20 +51,21 @@ export function slaveAction(current: number, target: number, fps: Rational, play
   return { kind: 'rate', rate: 1 + delta };
 }
 
-/** True if the angle can be played at `frame`: proxy ready and clip covering the frame. */
-export function isPlayable(angle: Angle, frame: number): boolean {
-  return (
-    angle.proxy.status === 'ready' &&
-    !!angle.proxy.videoPath &&
-    frame >= angle.offsetFrames &&
-    frame < angle.offsetFrames + angle.media.durationFrames
-  );
+/** True if the clip can be played at `frame`: proxy ready and clip covering the frame. */
+export function isPlayable(clip: Clip | null | undefined, frame: number): boolean {
+  return !!clip && clip.proxy.status === 'ready' && !!clip.proxy.videoPath && clipCovers(clip, frame);
 }
 
-/** The one angle heard at `frame`: angle 1 (the reference), else the first playable angle with audio. */
+/**
+ * The one angle heard at `frame`: angle 1 (the reference), else the first angle whose clip at
+ * that frame is playable and has audio. The sound follows the clip covering the frame.
+ */
 export function audibleAngle(project: Project, frame: number): AngleId | null {
   const candidates = project.angles
-    .filter((a) => a.media.hasAudio && isPlayable(a, frame))
+    .filter((a) => {
+      const c = clipAt(a, frame);
+      return !!c && c.media.hasAudio && isPlayable(c, frame);
+    })
     .sort((a, b) => a.id - b.id);
   return candidates[0]?.id ?? null;
 }

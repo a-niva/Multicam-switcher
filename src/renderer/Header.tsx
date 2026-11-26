@@ -44,7 +44,7 @@ function ExportStatus() {
 export function Header() {
   const name = useStore((s) => s.project?.name ?? '');
   const saveState = useStore((s) => s.saveState);
-  const message = useStore((s) => s.message);
+  const message = useStore((s) => (s.importing ? 'Lecture des fichiers…' : s.message));
   const exporting = useStore((s) => s.exportState.status === 'running');
   const exportToResolve = useStore((s) => s.exportToResolve);
   const save = SAVE_LABEL[saveState];

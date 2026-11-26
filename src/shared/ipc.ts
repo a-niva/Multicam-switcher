@@ -7,7 +7,7 @@
 //   them all once; it never needs to change when a domain fills its handlers.
 // - The renderer only talks to main through `window.api` (type `Api`, exposed by the preload).
 
-import type { Angle, AngleId, Project, ProxyInfo, Rational, TimelinePlan } from './types';
+import type { Clip, Project, ProxyInfo, Rational, TimelinePlan } from './types';
 
 // ---------------------------------------------------------------------------
 // Media file formats shared by lot A (writer) and lots B/C/D (readers)
@@ -45,27 +45,40 @@ export function fromMediaUrl(url: string): string {
 // ---------------------------------------------------------------------------
 
 /**
- * media:add request. The renderer chooses the angle id of each file (free slots, in drop order)
+ * media:scan request: dropped paths, files and/or folders. Folders are walked recursively and
+ * only their video files are kept (VIDEO_EXTENSIONS); dropped files are kept as they are.
+ * Every file is probed, so the renderer can group them into cameras (shared/media/group.ts).
+ */
+export interface MediaScanResult {
+  files: { path: string; camera?: string; createdAt?: string }[];
+  rejected: { path: string; reason: string; errorKind: 'missing' | 'failed' }[];
+}
+
+/** File extensions kept when a folder is dropped (lower case, no dot). */
+export const VIDEO_EXTENSIONS = ['mov', 'mp4', 'mxf', 'braw', 'mkv', 'avi', 'm4v', 'mts', 'm2ts'];
+
+/**
+ * media:add request. The renderer chooses the id of each new clip (shared/project.ts newClipId)
  * and passes the project fps when a project already exists, so main can refuse a file whose
  * rate differs (the first accepted clip fixes the rate when `fps` is absent).
  */
 export interface MediaAddRequest {
-  items: { id: AngleId; path: string }[];
+  items: { id: string; path: string }[];
   fps?: Rational;
 }
 
 /**
- * media:add response. Accepted files come back as Angles (offsetFrames 0, proxy usually
+ * media:add response. Accepted files come back as Clips (offsetFrames 0, proxy usually
  * 'pending' / 'running', or 'ready' on a cache hit); proxy progress then arrives via
  * `media:progress`. Refused files come back in `rejected` with one French sentence each
  * (e.g. "Cadence différente du premier clip (29,97 i/s au lieu de 25 i/s).").
  */
 export interface MediaAddResult {
-  angles: Angle[];
+  clips: Clip[];
   rejected: { path: string; reason: string; errorKind: 'missing' | 'failed' }[];
 }
 
-/** media:progress event: the full, current ProxyInfo of the clip at `path` (Angle.media.path). */
+/** media:progress event: the full, current ProxyInfo of the clip(s) at `path` (Clip.media.path). */
 export interface MediaProgress {
   path: string;
   proxy: ProxyInfo;
@@ -95,6 +108,8 @@ export interface ExportProgress {
 // ---------------------------------------------------------------------------
 
 export interface InvokeChannels {
+  /** Expand dropped files / folders into probed video files. Never throws for a bad file. */
+  'media:scan': (paths: string[]) => MediaScanResult;
   /** Probe files, start proxy jobs. Never throws for a bad file: it goes to `rejected`. */
   'media:add': (req: MediaAddRequest) => MediaAddResult;
   /** Contents of a peaks.bin (see PEAKS_WINDOW_MS). */
@@ -163,6 +178,7 @@ export type Unsubscribe = () => void;
 
 export interface Api {
   media: {
+    scan: Invoke<'media:scan'>;
     add: Invoke<'media:add'>;
     readPeaks: Invoke<'media:readPeaks'>;
     readSyncPcm: Invoke<'media:readSyncPcm'>;

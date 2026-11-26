@@ -91,6 +91,37 @@ function normalizeTimecode(tc: string | undefined): string | undefined {
   return m ? `${m[1]}:${m[2]}:${m[3]}:${m[4]}` : undefined;
 }
 
+/** Lower-cased tag dictionary (tag names differ in case between muxers). */
+function lowerTags(tags: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(tags ?? {})) if (typeof v === 'string' && v.trim()) out[k.toLowerCase()] = v.trim();
+  return out;
+}
+
+/**
+ * Camera signature used to group files into cameras: make + model tags (QuickTime / iPhone /
+ * mdta keys), else a brand known to come from one camera family (Sony XAVC, Canon "CAEP"),
+ * else the encoder tag of the video stream ("AVC Coding" on Sony bodies). Undefined if none.
+ */
+export function cameraSignature(format: Record<string, string> | undefined, video: Record<string, string> | undefined): string | undefined {
+  const f = lowerTags(format);
+  const v = lowerTags(video);
+  const make = f['com.apple.quicktime.make'] ?? f.make ?? v.make;
+  const model = f['com.apple.quicktime.model'] ?? f.model ?? v.model;
+  if (make || model) return [make, model].filter(Boolean).join(' ');
+  const brand = f.major_brand ?? '';
+  const compatible = f.compatible_brands ?? '';
+  if (/^xavc/i.test(brand) || /xavc/i.test(compatible)) return 'Sony XAVC';
+  if (/caep/i.test(compatible)) return 'Canon';
+  return v.encoder ?? f.encoder;
+}
+
+/** creation_time tag as an ISO string (format first, then the video stream). */
+export function creationTime(format: Record<string, string> | undefined, video: Record<string, string> | undefined): string | undefined {
+  const t = lowerTags(format).creation_time ?? lowerTags(video).creation_time;
+  return t && Number.isFinite(Date.parse(t)) ? t : undefined;
+}
+
 /** Parses `ffprobe -print_format json -show_format -show_streams`. Throws MediaError. */
 export function parseProbe(json: unknown, path: string): ProbeResult {
   const probe = (json ?? {}) as FfProbe;
@@ -125,6 +156,8 @@ export function parseProbe(json: unknown, path: string): ProbeResult {
   };
   const delay = audio ? delayOf(audio) : 0;
   const codec = video.codec_name ?? 'unknown';
+  const camera = cameraSignature(probe.format?.tags, video.tags);
+  const createdAt = creationTime(probe.format?.tags, video.tags);
 
   const media: MediaInfo = {
     path,
@@ -135,7 +168,9 @@ export function parseProbe(json: unknown, path: string): ProbeResult {
     fps,
     durationFrames,
     hasAudio: audio !== undefined,
-    ...(startTimecode ? { startTimecode } : {})
+    ...(startTimecode ? { startTimecode } : {}),
+    ...(camera ? { camera } : {}),
+    ...(createdAt ? { createdAt } : {})
   };
   return { media, audioDelaySec: delay, audioDelaysSec: audios.map(delayOf) };
 }

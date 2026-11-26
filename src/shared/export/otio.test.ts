@@ -8,23 +8,23 @@ const plan: TimelinePlan = {
   fps: { num: 25, den: 1 },
   durationFrames: 287,
   sources: [
-    { angle: 1, path: 'C:\\rushes\\cam1.mov', durationFrames: 250, startTimecode: '10:00:00:00' },
-    { angle: 2, path: 'C:\\rushes\\cam2.mov', durationFrames: 250 }
+    { id: 'a1c1', angle: 1, path: 'C:\\rushes\\cam1.mov', durationFrames: 250, startTimecode: '10:00:00:00' },
+    { id: 'a2c1', angle: 2, path: 'C:\\rushes\\cam2.mov', durationFrames: 250 }
   ],
   tracks: [
-    { kind: 'video', index: 1, name: 'Cam 1', items: [{ angle: 1, srcIn: 0, srcOut: 250, recIn: 0 }] },
-    { kind: 'video', index: 2, name: 'Cam 2', items: [{ angle: 2, srcIn: 0, srcOut: 250, recIn: 37 }] },
+    { kind: 'video', index: 1, name: 'Cam 1', items: [{ source: 0, srcIn: 0, srcOut: 250, recIn: 0 }] },
+    { kind: 'video', index: 2, name: 'Cam 2', items: [{ source: 1, srcIn: 0, srcOut: 250, recIn: 37 }] },
     {
       kind: 'video',
       index: 5,
       name: 'MONTAGE',
       items: [
-        { angle: 2, srcIn: 43, srcOut: 123, recIn: 80 }, // deliberately out of order
-        { angle: 1, srcIn: 0, srcOut: 60, recIn: 0 },
-        { angle: 1, srcIn: 160, srcOut: 250, recIn: 160 }
+        { source: 1, srcIn: 43, srcOut: 123, recIn: 80 }, // deliberately out of order
+        { source: 0, srcIn: 0, srcOut: 60, recIn: 0 },
+        { source: 0, srcIn: 160, srcOut: 250, recIn: 160 }
       ]
     },
-    { kind: 'audio', index: 1, name: 'Cam 1', items: [{ angle: 1, srcIn: 0, srcOut: 250, recIn: 0 }] },
+    { kind: 'audio', index: 1, name: 'Cam 1', items: [{ source: 0, srcIn: 0, srcOut: 250, recIn: 0 }] },
     { kind: 'audio', index: 2, name: 'Cam 2', items: [] }
   ]
 };
@@ -93,7 +93,7 @@ describe('toOtio', () => {
   it('rejects overlapping items', () => {
     const bad: TimelinePlan = {
       ...plan,
-      tracks: [{ kind: 'video', index: 1, name: 'Cam 1', items: [{ angle: 1, srcIn: 0, srcOut: 50, recIn: 0 }, { angle: 1, srcIn: 0, srcOut: 50, recIn: 40 }] }]
+      tracks: [{ kind: 'video', index: 1, name: 'Cam 1', items: [{ source: 0, srcIn: 0, srcOut: 50, recIn: 0 }, { source: 0, srcIn: 0, srcOut: 50, recIn: 40 }] }]
     };
     expect(() => toOtio(bad)).toThrow();
   });

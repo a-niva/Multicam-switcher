@@ -47,6 +47,19 @@
   color: var(--text-dim);
   white-space: nowrap;
 }
+/* Files dragged over a camera track: dropping adds them to that camera. */
+.tl-label.drop {
+  outline: 2px dashed var(--angle);
+  outline-offset: -2px;
+  border-radius: var(--radius);
+}
+.tl-menu-title {
+  padding: var(--space-1) var(--space-2);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tl-swatch {
   width: 8px;
   height: 8px;

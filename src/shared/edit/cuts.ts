@@ -13,6 +13,7 @@
 // A "segment index" is the index of the cut that opens the segment.
 
 import type { Angle, AngleId, Cut, Project } from '../types';
+import { clipAt, clipEnd } from '../project';
 
 export interface Segment {
   index: number;
@@ -140,13 +141,12 @@ export function toSegments(cuts: Cut[], durationFrames: number): Segment[] {
   return out;
 }
 
-/** Project timeline length: end of the last clip, offset + durationFrames (timeline starts at 0). */
+/** Project timeline length: end of the last clip, max of offset + durationFrames (timeline starts at 0). */
 export function projectDurationFrames(angles: Angle[]): number {
-  return angles.reduce((m, a) => Math.max(m, a.offsetFrames + a.media.durationFrames), 0);
+  return angles.reduce((m, a) => a.clips.reduce((mm, c) => Math.max(mm, clipEnd(c)), m), 0);
 }
 
-/** True if angle `id` exists and its clip covers project `frame` (offset <= frame < offset + duration). */
+/** True if angle `id` exists and one of its clips covers project `frame` (offset <= frame < offset + duration). */
 export function isAngleAvailable(project: Project, id: AngleId, frame: number): boolean {
-  const a = project.angles.find((x) => x.id === id);
-  return !!a && frame >= a.offsetFrames && frame < a.offsetFrames + a.media.durationFrames;
+  return clipAt(project.angles.find((x) => x.id === id), frame) !== null;
 }

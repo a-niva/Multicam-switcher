@@ -57,12 +57,12 @@ describe('store', () => {
   it('nudges offsets only while unlocked, with undo', () => {
     useStore.setState({ project: makeProject({ angles: 2 }) });
     s().nudge(2, 1);
-    expect(s().project!.angles[1].offsetFrames).toBe(1);
+    expect(s().project!.angles[1].clips[0].offsetFrames).toBe(1);
     s().undo();
-    expect(s().project!.angles[1].offsetFrames).toBe(0);
+    expect(s().project!.angles[1].clips[0].offsetFrames).toBe(0);
     s().lockSync();
     s().nudge(2, 1);
-    expect(s().project!.angles[1].offsetFrames).toBe(0);
+    expect(s().project!.angles[1].clips[0].offsetFrames).toBe(0);
   });
 
   it('pressAngle always cuts at the playhead, even with a plan selected', () => {
@@ -106,18 +106,18 @@ describe('store', () => {
 
   it('applies media progress by path', () => {
     useStore.setState({ project: makeProject({ angles: 1, proxyStatus: 'pending' }) });
-    const path = s().project!.angles[0].media.path;
+    const path = s().project!.angles[0].clips[0].media.path;
     mock.emitMediaProgress({ path, proxy: { status: 'running', progress: 0.4 } });
-    expect(s().project!.angles[0].proxy.progress).toBe(0.4);
+    expect(s().project!.angles[0].clips[0].proxy.progress).toBe(0.4);
   });
 
   it('marks a missing file for "Relocaliser" (errorKind from media:add)', async () => {
     useStore.setState({ project: makeProject({ angles: 2 }) });
     mock.api.media.add = vi.fn(async () => ({
-      angles: [],
-      rejected: [{ path: s().project!.angles[1].media.path, reason: 'Fichier introuvable.', errorKind: 'missing' as const }]
+      clips: [],
+      rejected: [{ path: s().project!.angles[1].clips[0].media.path, reason: 'Fichier introuvable.', errorKind: 'missing' as const }]
     }));
-    await s().retryAngle(2);
-    expect(s().project!.angles[1].proxy).toMatchObject({ status: 'error', errorKind: 'missing' });
+    await s().retryClip('a2c1');
+    expect(s().project!.angles[1].clips[0].proxy).toMatchObject({ status: 'error', errorKind: 'missing' });
   });
 });

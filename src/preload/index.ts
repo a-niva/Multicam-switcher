@@ -25,6 +25,7 @@ function on<E extends EventChannel>(channel: E) {
 
 const api: Api = {
   media: {
+    scan: invoke('media:scan'),
     add: invoke('media:add'),
     readPeaks: invoke('media:readPeaks'),
     readSyncPcm: invoke('media:readSyncPcm'),

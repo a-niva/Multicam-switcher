@@ -1,8 +1,9 @@
 // Canvas 2D drawing of the timeline. Two layers: the static one (ruler, montage, camera
 // tracks) is redrawn only when the project / view change; the overlay (playhead) every frame.
 
-import type { Angle, Project } from '../../shared/types';
+import type { Angle, AngleId, Clip, Project } from '../../shared/types';
 import { toSegments } from '../../shared/edit/cuts';
+import { isUncertain } from '../../shared/edit/clips';
 import { framesToTimecode } from '../../shared/time';
 import { ANGLE_COLORS, COLORS } from '../theme';
 import { frameToX, peakRange, peakWindowAt, tickStep, xToFramePos, type View } from './geometry';
@@ -40,6 +41,8 @@ export interface StaticModel {
   width: number;
   height: number;
   peaksFor(path: string): Int16Array | null;
+  /** Camera row highlighted while files are dragged over it (drop = add to this camera). */
+  dropAngle?: AngleId | null;
 }
 
 const MONO = '10px ui-monospace, Consolas, monospace';
@@ -103,23 +106,24 @@ function drawMontage(ctx: CanvasRenderingContext2D, m: StaticModel): void {
   ctx.textAlign = 'start';
 }
 
-function proxyLabel(a: Angle): string | null {
-  const p = a.proxy;
+function proxyLabel(c: Clip): string | null {
+  const p = c.proxy;
   if (p.status === 'error') return 'Vidéo indisponible';
   if (p.status === 'ready') return null;
   if (p.status === 'running') return `Préparation ${Math.round(p.progress * 100)} %`;
   return 'En attente…';
 }
 
-function drawCam(ctx: CanvasRenderingContext2D, m: StaticModel, a: Angle, index: number): void {
-  const { view: v, width: w, project } = m;
-  const top = rowTop(index);
-  const color = ANGLE_COLORS[a.id];
-  ctx.fillStyle = COLORS.surface;
-  ctx.fillRect(0, top, w, TRACK_H);
+/** "C0001.MP4" from a path. */
+function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
 
-  const start = a.offsetFrames;
-  const end = a.offsetFrames + a.media.durationFrames;
+function drawClip(ctx: CanvasRenderingContext2D, m: StaticModel, a: Angle, c: Clip, top: number): void {
+  const { view: v, width: w, project } = m;
+  const color = ANGLE_COLORS[a.id];
+  const start = c.offsetFrames;
+  const end = c.offsetFrames + c.media.durationFrames;
   const x0 = Math.max(0, frameToX(start, v));
   const x1 = Math.min(w, frameToX(end, v));
   if (x1 <= 0 || x0 >= w) return;
@@ -129,7 +133,7 @@ function drawCam(ctx: CanvasRenderingContext2D, m: StaticModel, a: Angle, index:
   ctx.fillRect(x0, top, x1 - x0, TRACK_H);
   ctx.globalAlpha = 1;
 
-  const peaks = a.proxy.peaksPath ? m.peaksFor(a.proxy.peaksPath) : null;
+  const peaks = c.proxy.peaksPath ? m.peaksFor(c.proxy.peaksPath) : null;
   if (peaks) {
     const mid = top + TRACK_H / 2;
     const hh = TRACK_H / 2 - 3;
@@ -149,12 +153,42 @@ function drawCam(ctx: CanvasRenderingContext2D, m: StaticModel, a: Angle, index:
   if (frameToX(start, v) >= 0) ctx.fillRect(x0, top, 2, TRACK_H);
   if (frameToX(end, v) <= w) ctx.fillRect(x1 - 2, top, 2, TRACK_H);
 
-  const label = proxyLabel(a);
-  if (label) {
-    ctx.font = SANS;
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = a.proxy.status === 'error' ? COLORS.danger : COLORS.textDim;
-    ctx.fillText(label, x0 + 8, top + TRACK_H / 2);
+  // Texts, clipped to the block: file name (when the camera has several clips), state, "synchro incertaine".
+  const texts: { text: string; color: string }[] = [];
+  if (a.clips.length > 1) texts.push({ text: fileName(c.media.path), color: COLORS.text });
+  const label = proxyLabel(c);
+  if (label) texts.push({ text: label, color: c.proxy.status === 'error' ? COLORS.danger : COLORS.textDim });
+  if (isUncertain(c)) texts.push({ text: 'synchro incertaine', color: COLORS.text });
+  if (texts.length === 0 || x1 - x0 < 24) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0 + 4, top, x1 - x0 - 8, TRACK_H);
+  ctx.clip();
+  ctx.font = SANS;
+  ctx.textBaseline = 'middle';
+  let x = x0 + 8;
+  for (const t of texts) {
+    const tw = ctx.measureText(t.text).width;
+    ctx.fillStyle = 'rgba(17, 17, 17, 0.75)';
+    ctx.fillRect(x - 3, top + TRACK_H / 2 - 8, tw + 6, 16);
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.text, x, top + TRACK_H / 2);
+    x += tw + 12;
+  }
+  ctx.restore();
+}
+
+function drawCam(ctx: CanvasRenderingContext2D, m: StaticModel, a: Angle, index: number): void {
+  const top = rowTop(index);
+  ctx.fillStyle = COLORS.surface;
+  ctx.fillRect(0, top, m.width, TRACK_H);
+  for (const c of a.clips) drawClip(ctx, m, a, c, top);
+  if (m.dropAngle === a.id) {
+    ctx.strokeStyle = ANGLE_COLORS[a.id];
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(1, top + 1, m.width - 2, TRACK_H - 2);
+    ctx.setLineDash([]);
   }
 }
 

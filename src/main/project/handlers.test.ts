@@ -39,6 +39,20 @@ describe('project files', () => {
     expect(await loadLastProject(dir)).toEqual(a);
   });
 
+  it('migrates a version 1 project file on load', async () => {
+    const v2 = makeProject({ name: 'Ancien', angles: 2, offsets: [0, 37] });
+    const v1 = {
+      ...v2,
+      version: 1,
+      angles: v2.angles.map((a) => {
+        const { id: _clipId, ...clip } = a.clips[0];
+        return { id: a.id, ...clip };
+      })
+    };
+    await writeFile(join(dir, 'Ancien.mcam.json'), JSON.stringify(v1));
+    expect(await loadLastProject(dir)).toEqual(v2); // makeProject ids are a<angle>c1, like the migration
+  });
+
   it('sanitizes file names', () => {
     expect(projectFileName('a/b:c')).toBe('a_b_c.mcam.json');
     expect(projectFileName('')).toBe('Projet.mcam.json');

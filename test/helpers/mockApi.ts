@@ -2,7 +2,7 @@
 
 import { vi } from 'vitest';
 import type { Api, ExportProgress, MediaAddRequest, MediaProgress } from '../../src/shared/ipc';
-import type { Angle, Project } from '../../src/shared/types';
+import type { Clip, Project } from '../../src/shared/types';
 
 export interface MockApi {
   api: Api;
@@ -18,12 +18,16 @@ export interface MockApiOptions {
   lastProject?: Project | null;
   /** PCM returned by media:readSyncPcm, by path. Default: empty buffer. */
   syncPcm?: Record<string, Int16Array>;
+  /** Per-file details returned by media:scan / media:add, by path (camera tag, date, length). */
+  files?: Record<string, { camera?: string; createdAt?: string; durationFrames?: number; hasAudio?: boolean }>;
+  /** Dropped folders: media:scan expands a folder path into these files. */
+  folders?: Record<string, string[]>;
   /** Override any method (deep-merged per domain). */
   overrides?: { [K in keyof Api]?: Partial<Api[K]> };
 }
 
 /** Mock media:add: every file is a 25 fps, 500-frame clip whose proxy is 'pending'. */
-export function mockAngle(id: Angle['id'], path: string): Angle {
+export function mockClip(id: string, path: string, extra: MockApiOptions['files'] extends infer F ? (F extends Record<string, infer V> ? V : never) : never = {}): Clip {
   return {
     id,
     media: {
@@ -33,8 +37,10 @@ export function mockAngle(id: Angle['id'], path: string): Angle {
       width: 960,
       height: 540,
       fps: { num: 25, den: 1 },
-      durationFrames: 500,
-      hasAudio: true
+      durationFrames: extra.durationFrames ?? 500,
+      hasAudio: extra.hasAudio ?? true,
+      ...(extra.camera ? { camera: extra.camera } : {}),
+      ...(extra.createdAt ? { createdAt: extra.createdAt } : {})
     },
     proxy: { status: 'pending', progress: 0 },
     offsetFrames: 0
@@ -49,7 +55,19 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
 
   const api: Api = {
     media: {
-      add: vi.fn(async (req: MediaAddRequest) => ({ angles: req.items.map((i) => mockAngle(i.id, i.path)), rejected: [] })),
+      scan: vi.fn(async (paths: string[]) => ({
+        files: paths
+          .flatMap((p) => opts.folders?.[p] ?? [p])
+          .map((path) => {
+            const f = opts.files?.[path];
+            return { path, ...(f?.camera ? { camera: f.camera } : {}), ...(f?.createdAt ? { createdAt: f.createdAt } : {}) };
+          }),
+        rejected: []
+      })),
+      add: vi.fn(async (req: MediaAddRequest) => ({
+        clips: req.items.map((i) => mockClip(i.id, i.path, opts.files?.[i.path] ?? {})),
+        rejected: []
+      })),
       readPeaks: vi.fn(async () => new Int16Array(0).buffer),
       readSyncPcm: vi.fn(async (path: string) => {
         const pcm = opts.syncPcm?.[path] ?? new Int16Array(0);

@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promi
 import { join } from 'node:path';
 import type { InvokeHandlers, MainContext } from '../../shared/ipc';
 import type { Project } from '../../shared/types';
+import { migrateProject } from '../../shared/project';
 
 export const PROJECT_EXT = '.mcam.json';
 
@@ -24,20 +25,7 @@ export async function saveProject(dir: string, project: Project): Promise<string
   return file;
 }
 
-function isProject(v: unknown): v is Project {
-  const p = v as Project;
-  return (
-    !!p &&
-    p.version === 1 &&
-    typeof p.name === 'string' &&
-    Array.isArray(p.angles) &&
-    Array.isArray(p.cuts) &&
-    typeof p.fps?.num === 'number' &&
-    typeof p.fps?.den === 'number'
-  );
-}
-
-/** Most recently modified valid project in `dir`, or null. Unreadable files are skipped. */
+/** Most recently modified valid project in `dir` (as version 2), or null. Unreadable files are skipped. */
 export async function loadLastProject(dir: string): Promise<Project | null> {
   let names: string[];
   try {
@@ -60,8 +48,9 @@ export async function loadLastProject(dir: string): Promise<Project | null> {
     .sort((a, b) => b.mtime - a.mtime);
   for (const { file } of sorted) {
     try {
-      const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
-      if (isProject(parsed)) return parsed;
+      // Version 1 files (one file per angle) are migrated on the fly; saved back as version 2.
+      const project = migrateProject(JSON.parse(await readFile(file, 'utf8')));
+      if (project) return project;
     } catch {
       // corrupt file: try the next one
     }

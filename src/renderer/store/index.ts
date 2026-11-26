@@ -1,20 +1,24 @@
-// Global renderer state (Zustand). Frozen after W0.
+// Global renderer state (Zustand).
 //
-// Lots read state with selectors (`useStore((s) => s.frame)`) and change it ONLY through
+// Components read state with selectors (`useStore((s) => s.frame)`) and change it ONLY through
 // the actions below. All montage/sync logic lives in pure functions (src/shared/edit,
-// src/shared/sync, src/shared/export); actions just call them and record history.
+// src/shared/sync, src/shared/media, src/shared/export); actions just call them and record history.
 //
 // Frame conventions: `frame` is a project-timeline frame (integer, >= 0). Segment index =
 // index of the cut opening the segment (see src/shared/edit/cuts.ts).
+// Model: an angle (camera) holds several clips, each with its own offset (shared/types.ts).
 
 import { create } from 'zustand';
-import type { ExportProgress, MediaAddResult, MediaProgress } from '../../shared/ipc';
+import type { ExportProgress, MediaAddResult, MediaProgress, MediaScanResult } from '../../shared/ipc';
 import { SYNC_SAMPLE_RATE } from '../../shared/ipc';
-import type { Angle, AngleId, Project } from '../../shared/types';
+import type { Angle, AngleId, Clip, Project, ProxyInfo } from '../../shared/types';
 import { ANGLE_IDS } from '../../shared/types';
 import * as edit from '../../shared/edit/cuts';
+import { applyAngleSync, chainClips, clampClipOffset, resolveOverlaps, type ClipSync } from '../../shared/edit/clips';
+import { allClips, clipAt, clipEnd, findClip, newClipId, sortClips } from '../../shared/project';
+import { baseName, planImport, refusedMessage } from '../../shared/media/group';
 import { lagToFrames, normalizeOffsets } from '../../shared/sync/correlate';
-import { pickReference, resolveSync, strongAngles, weakAngles, type PairResult } from '../../shared/sync/smart';
+import { pickReference, resolveSync, strongClips, weakClips, type PairResult } from '../../shared/sync/smart';
 import { buildTimelinePlan } from '../../shared/export/plan';
 import { computeSync } from '../workers/syncClient';
 import { applySnapshot, pushPast, takeSnapshot, type Snapshot } from './history';
@@ -54,6 +58,8 @@ export interface StoreState {
   saveState: SaveState;
   /** True while runAutoSync() is computing. */
   syncing: boolean;
+  /** True while dropped files are being read (scan + probe). */
+  importing: boolean;
   /** One inline sentence for the user (refused file, sync failure...), or null. No toasts. */
   message: string | null;
   /** Last refused angle key (out of range): the tile blinks when `nonce` changes. */
@@ -61,25 +67,38 @@ export interface StoreState {
   exportState: ExportState;
 }
 
+export interface AddMediaOptions {
+  /** Drop on a camera track: every file joins this angle (no automatic grouping). */
+  angle?: AngleId;
+}
+
 export interface StoreActions {
-  /** Import dropped files into free angle slots (1-4). Creates the project on first import. */
-  addMedia(paths: string[]): Promise<void>;
+  /**
+   * Import dropped files and folders: grouped into cameras (shared/media/group.ts), or all on
+   * `opts.angle`. New clips are chained after the last clip of their angle. Creates the project
+   * on first import; later imports are undoable.
+   */
+  addMedia(paths: string[], opts?: AddMediaOptions): Promise<void>;
   /** "Rouvrir le dernier projet". Resolves false (and sets `message`) if there is none. */
   loadLast(): Promise<boolean>;
-  /** "Réessayer": re-run media:add for an angle in error. */
-  retryAngle(id: AngleId): Promise<void>;
-  /** "Relocaliser": point an angle to another file (native picker when `path` is omitted). Keeps its offset. */
-  relocateAngle(id: AngleId, path?: string): Promise<void>;
+  /** "Réessayer": re-run media:add for a clip in error. */
+  retryClip(clipId: string): Promise<void>;
+  /** "Retrouver le fichier": point a clip to another file (native picker when `path` is omitted). Keeps its offset. */
+  relocateClip(clipId: string, path?: string): Promise<void>;
   /** Apply a media:progress event (wired by initStore). May trigger runAutoSync(). */
   applyMediaProgress(p: MediaProgress): void;
 
-  /** Set an angle's timeline offset (ignored while sync is locked). Not normalized. */
-  setOffset(id: AngleId, offsetFrames: number, opts?: EditOptions): void;
-  /** ±N frames on an angle's offset (the ‹ › buttons). Ignored while sync is locked. */
+  /** Drag one clip: set its offset, clamped between its neighbours on the angle. Ignored while sync is locked. */
+  setClipOffset(clipId: string, offsetFrames: number, opts?: EditOptions): void;
+  /** ±N frames on every clip of an angle (the ‹ › buttons). Ignored while sync is locked. */
   nudge(id: AngleId, deltaFrames: number): void;
+  /** "Déplacer vers la caméra N": keeps the clip's place if it is free on that camera, else after its last clip. */
+  moveClip(clipId: string, angle: AngleId): void;
+  /** "Retirer ce clip" (undoable). */
+  removeClip(clipId: string): void;
   lockSync(): void;
   unlockSync(): void;
-  /** Cross-correlate every angle against the reference (angle 1) and set normalized offsets. */
+  /** Cross-correlate every clip against the reference clip (longest audio), with relays, and set normalized offsets. */
   runAutoSync(): Promise<void>;
 
   /** Key 1-4 / tile click: live cut at the playhead (the selection never changes this). */
@@ -94,7 +113,7 @@ export interface StoreActions {
   /** Drag a montage cut (left edge of segment cutIndex), clamped by its neighbours. */
   moveCutEdge(cutIndex: number, frame: number, opts?: EditOptions): void;
   select(index: number | null): void;
-  /** Push the current {cuts, offsets} on the undo stack (start of a drag). */
+  /** Push the current {cuts, angles} on the undo stack (start of a drag). */
   checkpoint(): void;
   undo(): void;
   redo(): void;
@@ -102,7 +121,7 @@ export interface StoreActions {
   play(): void;
   pause(): void;
   togglePlay(): void;
-  /** Move the playhead (clamped to [0, duration - 1]). Used by the clock (lot C) and the ruler (lot D). */
+  /** Move the playhead (clamped to [0, duration - 1]). Used by the clock and the ruler. */
   seek(frame: number): void;
   /** ±N frames from the playhead; pauses playback. */
   step(deltaFrames: number): void;
@@ -129,22 +148,34 @@ const initialState: StoreState = {
   future: [],
   saveState: 'idle',
   syncing: false,
+  importing: false,
   message: null,
   flash: null,
   exportState: { status: 'idle' }
 };
 
 let flashNonce = 0;
+/** Latest ProxyInfo received per file path: clips brought back by undo get the current state. */
+const latestProxy = new Map<string, ProxyInfo>();
 
 /** Timeline length of the current project (0 without project). */
 export function selectDuration(s: StoreState): number {
   return s.project ? edit.projectDurationFrames(s.project.angles) : 0;
 }
 
-/** "Concert/clip.mov" -> "Concert_2611" (folder of the first clip + day/month). */
-export function defaultProjectName(firstPath: string, now = new Date()): string {
-  const parts = firstPath.split(/[\\/]/).filter(Boolean);
-  const folder = parts.length >= 2 ? parts[parts.length - 2] : 'Projet';
+/**
+ * Default project name: the folder holding every imported file (for camera folders cam1, cam2...
+ * their common parent) + day/month. "D:\\Concert\\clip.mov" -> "Concert_2611".
+ */
+export function defaultProjectName(paths: string | string[], now = new Date()): string {
+  const list = (Array.isArray(paths) ? paths : [paths]).map((p) => p.split(/[\\/]/).filter(Boolean).slice(0, -1));
+  let common = list[0] ?? [];
+  for (const parts of list.slice(1)) {
+    let n = 0;
+    while (n < common.length && n < parts.length && common[n].toLowerCase() === parts[n].toLowerCase()) n++;
+    common = common.slice(0, n);
+  }
+  const folder = common.length >= 1 && !/:$/.test(common[common.length - 1]) ? common[common.length - 1] : 'Projet';
   const dd = String(now.getDate()).padStart(2, '0');
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   return `${folder.replace(/[:]/g, '')}_${dd}${mm}`;
@@ -154,15 +185,27 @@ function sortAngles(angles: Angle[]): Angle[] {
   return [...angles].sort((a, b) => a.id - b.id);
 }
 
-/** Merge a media:add result into existing angles (refresh / retry / relocate): keeps offsets. */
-function mergeAddResult(project: Project, res: MediaAddResult, paths: Map<AngleId, string>): Project {
+/** Replace clips by id (keeps angles, re-sorts and fixes overlaps only where something changed). */
+function mapClips(project: Project, fn: (c: Clip) => Clip): Project {
+  let changed = false;
   const angles = project.angles.map((a) => {
-    if (!paths.has(a.id)) return a;
-    const fresh = res.angles.find((x) => x.id === a.id);
-    if (fresh) return { ...a, media: fresh.media, proxy: fresh.proxy };
-    const rej = res.rejected.find((r) => r.path === paths.get(a.id));
+    const clips = a.clips.map(fn);
+    if (clips.every((c, i) => c === a.clips[i])) return a;
+    changed = true;
+    return { ...a, clips: resolveOverlaps(clips) };
+  });
+  return changed ? { ...project, angles } : project;
+}
+
+/** Merge a media:add result into existing clips (refresh / retry / relocate): keeps offsets. */
+function mergeAddResult(project: Project, res: MediaAddResult, paths: Map<string, string>): Project {
+  return mapClips(project, (c) => {
+    if (!paths.has(c.id)) return c;
+    const fresh = res.clips.find((x) => x.id === c.id);
+    if (fresh) return { ...c, media: fresh.media, proxy: fresh.proxy };
+    const rej = res.rejected.find((r) => r.path === paths.get(c.id));
     return {
-      ...a,
+      ...c,
       proxy: {
         status: 'error' as const,
         progress: 0,
@@ -171,11 +214,14 @@ function mergeAddResult(project: Project, res: MediaAddResult, paths: Map<AngleI
       }
     };
   });
-  return { ...project, angles };
 }
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function plural(n: number, one: string, many: string): string {
+  return n === 1 ? one : many.replace('{n}', String(n));
 }
 
 export const useStore = create<Store>()((set, get) => {
@@ -193,9 +239,10 @@ export const useStore = create<Store>()((set, get) => {
     set(patch);
   }
 
+  /** Every clip with audio has its sync.pcm (clips in error are left out), and there are at least 2. */
   function allSyncReady(p: Project): boolean {
-    const withAudio = p.angles.filter((a) => a.media.hasAudio);
-    return withAudio.length > 1 && withAudio.every((a) => a.proxy.syncPcmPath);
+    const withAudio = allClips(p).filter((c) => c.media.hasAudio && c.proxy.status !== 'error');
+    return withAudio.length > 1 && withAudio.every((c) => c.proxy.syncPcmPath);
   }
 
   function maybeAutoSync(): void {
@@ -203,67 +250,95 @@ export const useStore = create<Store>()((set, get) => {
     if (project && !project.syncLocked && !syncing && allSyncReady(project)) void get().runAutoSync();
   }
 
-  async function refreshAngles(items: { id: AngleId; path: string }[]): Promise<void> {
+  async function refreshClips(items: { id: string; path: string }[]): Promise<void> {
     const p0 = get().project;
     if (!p0 || items.length === 0) return;
     let res: MediaAddResult;
     try {
       res = await api().media.add({ items, fps: p0.fps });
     } catch (e) {
-      res = { angles: [], rejected: items.map((i) => ({ path: i.path, reason: errorText(e), errorKind: 'failed' as const })) };
+      res = { clips: [], rejected: items.map((i) => ({ path: i.path, reason: errorText(e), errorKind: 'failed' as const })) };
     }
     const p = get().project;
     if (!p) return;
     set({ project: mergeAddResult(p, res, new Map(items.map((i) => [i.id, i.path]))) });
+    maybeAutoSync();
   }
 
   return {
     ...initialState,
 
-    async addMedia(paths) {
+    async addMedia(paths, opts) {
       if (paths.length === 0) return;
-      const p = get().project;
-      const used = new Set(p?.angles.map((a) => a.id) ?? []);
-      const free = ANGLE_IDS.filter((id) => !used.has(id));
-      const items = paths.slice(0, free.length).map((path, i) => ({ id: free[i], path }));
-      const ignored = paths.length - items.length;
-      const notes: string[] = [];
-      if (ignored > 0) notes.push(`4 vidéos au maximum : ${ignored} fichier(s) ignoré(s).`);
-      if (items.length === 0) {
-        set({ message: notes.join(' ') });
-        return;
-      }
-      let res: MediaAddResult;
+      set({ importing: true });
       try {
-        res = await api().media.add({ items, fps: p?.fps });
-      } catch (e) {
-        set({ message: `Import impossible : ${errorText(e)}` });
-        return;
-      }
-      notes.unshift(...res.rejected.map((r) => `${r.path.split(/[\\/]/).pop()} : ${r.reason}`));
-      const cur = get().project;
-      if (res.angles.length > 0) {
-        if (!cur) {
-          const angles = sortAngles(res.angles);
-          const project: Project = {
-            version: 1,
-            name: defaultProjectName(angles[0].media.path),
-            fps: angles[0].media.fps,
-            angles,
-            cuts: [{ frame: 0, angle: angles[0].id }],
-            syncLocked: false
-          };
-          set({ project, frame: 0, past: [], future: [], selection: null, activeAngle: angles[0].id });
-        } else {
-          const taken = new Set(cur.angles.map((a) => a.id));
-          const added = res.angles.filter((a) => !taken.has(a.id));
-          const angles = sortAngles([...cur.angles, ...added]);
-          const cuts = cur.cuts.length > 0 ? cur.cuts : [{ frame: 0, angle: angles[0].id }];
-          set({ project: { ...cur, angles, cuts } });
+        let scan: MediaScanResult;
+        try {
+          scan = await api().media.scan(paths);
+        } catch (e) {
+          set({ message: `Import impossible : ${errorText(e)}` });
+          return;
         }
+        const notes = scan.rejected.map((r) => `${baseName(r.path)} : ${r.reason}`);
+        const p = get().project;
+        const known = new Set(p ? allClips(p).map((c) => c.media.path.toLowerCase()) : []);
+        const files = scan.files.filter((f) => !known.has(f.path.toLowerCase()));
+        const dupes = scan.files.length - files.length;
+        if (dupes > 0) notes.push(plural(dupes, 'Ce clip est déjà dans le projet.', '{n} clips sont déjà dans le projet.'));
+        if (scan.files.length === 0 && scan.rejected.length === 0) notes.push('Aucune vidéo trouvée.');
+        const plan = planImport(p, files, opts?.angle);
+        const refused = refusedMessage(plan.refused);
+        if (refused) notes.push(refused);
+        const items = plan.assignments.flatMap((a) => a.files.map((f) => ({ id: newClipId(), path: f.path, angle: a.angle })));
+        if (items.length === 0) {
+          set({ message: notes.length > 0 ? notes.join(' ') : null });
+          return;
+        }
+
+        let res: MediaAddResult;
+        try {
+          res = await api().media.add({ items: items.map(({ id, path }) => ({ id, path })), fps: p?.fps });
+        } catch (e) {
+          set({ message: `Import impossible : ${errorText(e)}` });
+          return;
+        }
+        notes.unshift(...res.rejected.map((r) => `${baseName(r.path)} : ${r.reason}`));
+        for (const c of res.clips) latestProxy.set(c.media.path, c.proxy);
+        const accepted = new Map(res.clips.map((c) => [c.id, c]));
+        const cur = get().project;
+        let angles = cur?.angles ?? [];
+        for (const id of ANGLE_IDS) {
+          const fresh = items.filter((i) => i.angle === id && accepted.has(i.id)).map((i) => accepted.get(i.id)!);
+          if (fresh.length === 0) continue;
+          const existing = angles.find((a) => a.id === id);
+          const start = existing && existing.clips.length > 0 ? Math.max(...existing.clips.map(clipEnd)) : 0;
+          const clips = chainClips(fresh, start);
+          angles = existing
+            ? angles.map((a) => (a.id === id ? { ...a, clips: sortClips([...a.clips, ...clips]) } : a))
+            : [...angles, { id, clips }];
+        }
+        angles = sortAngles(angles);
+        if (res.clips.length > 0) {
+          if (!cur) {
+            const project: Project = {
+              version: 2,
+              name: defaultProjectName(res.clips.map((c) => c.media.path)),
+              fps: res.clips[0].media.fps,
+              angles,
+              cuts: [{ frame: 0, angle: angles[0].id }],
+              syncLocked: false
+            };
+            set({ project, frame: 0, past: [], future: [], selection: null, activeAngle: angles[0].id });
+          } else {
+            const cuts = cur.cuts.length > 0 ? cur.cuts : [{ frame: 0, angle: angles[0].id }];
+            commit({ ...cur, angles, cuts });
+          }
+        }
+        set({ message: notes.length > 0 ? notes.join(' ') : null });
+        maybeAutoSync();
+      } finally {
+        set({ importing: false });
       }
-      set({ message: notes.length > 0 ? notes.join(' ') : null });
-      maybeAutoSync();
     },
 
     async loadLast() {
@@ -283,48 +358,82 @@ export const useStore = create<Store>()((set, get) => {
         project: p,
         activeAngle: edit.angleAt(p.cuts, 0) ?? p.angles[0]?.id ?? null
       });
-      await refreshAngles(p.angles.map((a) => ({ id: a.id, path: a.media.path })));
+      await refreshClips(allClips(p).map((c) => ({ id: c.id, path: c.media.path })));
       return true;
     },
 
-    async retryAngle(id) {
-      const a = get().project?.angles.find((x) => x.id === id);
-      if (a) await refreshAngles([{ id, path: a.media.path }]);
+    async retryClip(clipId) {
+      const p = get().project;
+      const f = p ? findClip(p, clipId) : null;
+      if (f) await refreshClips([{ id: clipId, path: f.clip.media.path }]);
     },
 
-    async relocateAngle(id, path) {
+    async relocateClip(clipId, path) {
       const target = path ?? (await api().system.pickVideo());
-      if (target) await refreshAngles([{ id, path: target }]);
+      if (target) await refreshClips([{ id: clipId, path: target }]);
     },
 
     applyMediaProgress(ev) {
+      latestProxy.set(ev.path, ev.proxy);
       const p = get().project;
-      if (!p || !p.angles.some((a) => a.media.path === ev.path)) return;
-      set({
-        project: {
-          ...p,
-          angles: p.angles.map((a) => (a.media.path === ev.path ? { ...a, proxy: ev.proxy } : a))
-        }
-      });
+      if (!p) return;
+      const next = mapClips(p, (c) => (c.media.path === ev.path ? { ...c, proxy: ev.proxy } : c));
+      if (next === p) return;
+      set({ project: next });
       if (ev.proxy.status === 'ready') maybeAutoSync();
     },
 
-    setOffset(id, offsetFrames, opts) {
+    setClipOffset(clipId, offsetFrames, opts) {
       const p = get().project;
       if (!p || p.syncLocked) return;
-      const f = Math.round(offsetFrames);
-      const a = p.angles.find((x) => x.id === id);
-      if (!a || a.offsetFrames === f) return;
-      commit(
-        { ...p, angles: p.angles.map((x) => (x.id === id ? { ...x, offsetFrames: f } : x)) },
-        {},
-        opts?.record ?? true
+      const f = findClip(p, clipId);
+      if (!f) return;
+      const offset = clampClipOffset(f.angle, clipId, offsetFrames);
+      if (offset === f.clip.offsetFrames) return;
+      const angles = p.angles.map((a) =>
+        a === f.angle ? { ...a, clips: a.clips.map((c) => (c.id === clipId ? { ...c, offsetFrames: offset } : c)) } : a
       );
+      commit({ ...p, angles }, {}, opts?.record ?? true);
     },
 
     nudge(id, delta) {
-      const a = get().project?.angles.find((x) => x.id === id);
-      if (a) get().setOffset(id, a.offsetFrames + delta);
+      const p = get().project;
+      if (!p || p.syncLocked || delta === 0) return;
+      const a = p.angles.find((x) => x.id === id);
+      if (!a || a.clips.length === 0) return;
+      const d = Math.round(delta);
+      const angles = p.angles.map((x) =>
+        x === a ? { ...x, clips: x.clips.map((c) => ({ ...c, offsetFrames: c.offsetFrames + d })) } : x
+      );
+      commit({ ...p, angles });
+    },
+
+    moveClip(clipId, target) {
+      const p = get().project;
+      const f = p ? findClip(p, clipId) : null;
+      if (!p || !f || f.angle.id === target) return;
+      const dest = p.angles.find((a) => a.id === target);
+      const others = dest?.clips ?? [];
+      const free = others.every((c) => clipEnd(c) <= f.clip.offsetFrames || c.offsetFrames >= clipEnd(f.clip));
+      const offset = free || others.length === 0 ? f.clip.offsetFrames : Math.max(...others.map(clipEnd));
+      const moved: Clip = { ...f.clip, offsetFrames: offset };
+      let angles = p.angles
+        .map((a) => (a === f.angle ? { ...a, clips: a.clips.filter((c) => c.id !== clipId) } : a))
+        .filter((a) => a.clips.length > 0);
+      angles = dest
+        ? angles.map((a) => (a.id === target ? { ...a, clips: sortClips([...a.clips, moved]) } : a))
+        : sortAngles([...angles, { id: target, clips: [moved] }]);
+      commit({ ...p, angles });
+    },
+
+    removeClip(clipId) {
+      const p = get().project;
+      const f = p ? findClip(p, clipId) : null;
+      if (!p || !f) return;
+      const angles = p.angles
+        .map((a) => (a === f.angle ? { ...a, clips: a.clips.filter((c) => c.id !== clipId) } : a))
+        .filter((a) => a.clips.length > 0);
+      commit({ ...p, angles });
     },
 
     lockSync() {
@@ -340,47 +449,54 @@ export const useStore = create<Store>()((set, get) => {
     async runAutoSync() {
       const p0 = get().project;
       if (!p0 || p0.syncLocked || get().syncing) return;
-      const candidates = p0.angles.filter((a) => a.media.hasAudio && a.proxy.syncPcmPath);
+      const candidates = allClips(p0).filter((c) => c.media.hasAudio && c.proxy.syncPcmPath);
       if (candidates.length < 2) return;
       set({ syncing: true });
       try {
-        const read = async (a: Angle) => new Int16Array(await api().media.readSyncPcm(a.proxy.syncPcmPath!));
-        const pcms = new Map(await Promise.all(candidates.map(async (a) => [a.id, await read(a)] as const)));
-        // Reference = longest audio (not always angle 1); then every other angle against it.
-        const refId = pickReference(candidates.map((a) => ({ id: a.id, samples: pcms.get(a.id)!.length })));
-        const ref = candidates.find((a) => a.id === refId) ?? candidates[0];
-        const others = candidates.filter((a) => a !== ref);
+        const read = async (c: Clip) => new Int16Array(await api().media.readSyncPcm(c.proxy.syncPcmPath!));
+        const pcms = new Map(await Promise.all(candidates.map(async (c) => [c.id, await read(c)] as const)));
+        const angleOf = new Map(p0.angles.flatMap((a) => a.clips.map((c) => [c.id, a.id] as const)));
+        // Reference = clip with the longest audio; then every other clip against it.
+        const refId = pickReference(candidates.map((c) => ({ id: c.id, samples: pcms.get(c.id)!.length })));
+        const ref = candidates.find((c) => c.id === refId) ?? candidates[0];
+        const others = candidates.filter((c) => c !== ref);
         const direct: PairResult[] = (
-          await computeSync({ ref: pcms.get(ref.id)!, others: others.map((a) => ({ id: a.id, pcm: pcms.get(a.id)! })) })
+          await computeSync({ ref: pcms.get(ref.id)!, others: others.map((c) => ({ id: c.id, pcm: pcms.get(c.id)! })) })
         ).map((r) => ({ ...r, against: ref.id }));
-        // Weak angles get a second chance against each well-synced angle (chained lag).
-        const weak = weakAngles(direct);
+        // Weak clips get another chance against each well-synced clip of another camera (chained
+        // lag), round after round while new clips become usable relays.
         const relays: PairResult[] = [];
-        for (const s of weak.length ? strongAngles(direct) : []) {
-          const res = await computeSync({ ref: pcms.get(s)!, others: weak.map((id) => ({ id, pcm: pcms.get(id)! })) });
-          relays.push(...res.map((r) => ({ ...r, against: s })));
+        const usedRelays = new Set<string>();
+        let results = resolveSync(ref.id, direct, relays);
+        for (let round = 0; round < 3; round++) {
+          const weak = weakClips(results);
+          const fresh = strongClips(results).filter((id) => !usedRelays.has(id));
+          if (weak.length === 0 || fresh.length === 0) break;
+          for (const s of fresh) {
+            usedRelays.add(s);
+            const targets = weak.filter((id) => angleOf.get(id) !== angleOf.get(s));
+            if (targets.length === 0) continue;
+            const res = await computeSync({ ref: pcms.get(s)!, others: targets.map((id) => ({ id, pcm: pcms.get(id)! })) });
+            relays.push(...res.map((r) => ({ ...r, against: s })));
+          }
+          results = resolveSync(ref.id, direct, relays);
         }
-        const results = resolveSync(ref.id, direct, relays);
 
         const p = get().project;
         if (!p || p.syncLocked) return;
-        const refOffset = p.angles.find((a) => a.id === ref.id)?.offsetFrames ?? 0;
-        const raw = p.angles.map((a) => {
-          const r = results.find((x) => x.id === a.id);
-          if (a.id === ref.id) return { ...a, syncConfidence: undefined };
-          if (!r) return a;
-          return {
-            ...a,
-            offsetFrames: refOffset + lagToFrames(r.lagSamples, SYNC_SAMPLE_RATE, p.fps),
-            syncConfidence: r.confidence
-          };
-        });
-        const { offsets, shift } = normalizeOffsets(raw.map((a) => a.offsetFrames));
-        const angles = raw.map((a, i) => ({ ...a, offsetFrames: offsets[i] }));
+        const refOffset = findClip(p, ref.id)?.clip.offsetFrames ?? ref.offsetFrames;
+        const placed = new Map<string, ClipSync>([[ref.id, { offsetFrames: refOffset }]]);
+        for (const r of results) {
+          placed.set(r.id, { offsetFrames: refOffset + lagToFrames(r.lagSamples, SYNC_SAMPLE_RATE, p.fps), confidence: r.confidence });
+        }
+        const synced = p.angles.map((a) => applyAngleSync(a, placed));
+        const { offsets, shift } = normalizeOffsets(allClips({ angles: synced }).map((c) => c.offsetFrames));
+        let k = 0;
+        const angles = synced.map((a) => ({ ...a, clips: a.clips.map((c) => ({ ...c, offsetFrames: offsets[k++] })) }));
         let cuts = edit.normalize(p.cuts.map((c) => ({ ...c, frame: c.frame === 0 ? 0 : c.frame + shift })));
         if (cuts.length === 1) {
           // Untouched montage: open on an angle that is actually filming at frame 0 (else black).
-          const first = angles.find((a) => a.id === cuts[0].angle && a.offsetFrames === 0) ?? angles.find((a) => a.offsetFrames === 0);
+          const first = angles.find((a) => a.id === cuts[0].angle && clipAt(a, 0)) ?? angles.find((a) => clipAt(a, 0));
           if (first) cuts = [{ frame: 0, angle: first.id }];
         }
         commit({ ...p, angles, cuts }, { message: null });
@@ -461,7 +577,7 @@ export const useStore = create<Store>()((set, get) => {
       const { project: p, past, future } = get();
       if (!p || past.length === 0) return;
       const prev = past[past.length - 1];
-      const project = applySnapshot(p, prev);
+      const project = applySnapshot(p, prev, (path) => latestProxy.get(path));
       set({
         project,
         past: past.slice(0, -1),
@@ -475,7 +591,7 @@ export const useStore = create<Store>()((set, get) => {
       const { project: p, past, future } = get();
       if (!p || future.length === 0) return;
       const next = future[future.length - 1];
-      const project = applySnapshot(p, next);
+      const project = applySnapshot(p, next, (path) => latestProxy.get(path));
       set({
         project,
         past: pushPast(past, takeSnapshot(p)),

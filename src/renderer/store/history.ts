@@ -1,30 +1,42 @@
-// Undo/redo by snapshots of {cuts, offsets} (PLAN §7). Pure helpers used by the store.
+// Undo/redo by snapshots of {cuts, angles} (PLAN §7). Pure helpers used by the store.
+// A snapshot holds the whole camera layout (which clip on which angle, offsets, confidences), so
+// moving / removing / importing clips is undoable too. Media and proxy state are NOT history:
+// applying a snapshot always takes the freshest ones (current project, else `latest`).
 
-import type { AngleId, Cut, Project } from '../../shared/types';
+import type { Angle, Clip, Cut, Project, ProxyInfo } from '../../shared/types';
+import { allClips } from '../../shared/project';
 
 export interface Snapshot {
   cuts: Cut[];
-  offsets: { id: AngleId; offsetFrames: number }[];
+  angles: Angle[];
 }
 
 export const HISTORY_LIMIT = 200;
 
 export function takeSnapshot(project: Project): Snapshot {
-  return {
-    cuts: project.cuts,
-    offsets: project.angles.map((a) => ({ id: a.id, offsetFrames: a.offsetFrames }))
-  };
+  return { cuts: project.cuts, angles: project.angles };
 }
 
-/** Applies a snapshot; angles absent from the snapshot keep their offset. */
-export function applySnapshot(project: Project, s: Snapshot): Project {
+/**
+ * Applies a snapshot. Clips still in the project keep their current media / proxy; clips coming
+ * back (undo of a removal) take the latest proxy known for their file, if any.
+ */
+export function applySnapshot(
+  project: Project,
+  s: Snapshot,
+  latest: (path: string) => ProxyInfo | undefined = () => undefined
+): Project {
+  const current = new Map(allClips(project).map((c) => [c.id, c]));
+  const fresh = (c: Clip): Clip => {
+    const now = current.get(c.id);
+    if (now) return now.media === c.media && now.proxy === c.proxy ? c : { ...c, media: now.media, proxy: now.proxy };
+    const proxy = latest(c.media.path);
+    return proxy && proxy !== c.proxy ? { ...c, proxy } : c;
+  };
   return {
     ...project,
     cuts: s.cuts,
-    angles: project.angles.map((a) => {
-      const o = s.offsets.find((x) => x.id === a.id);
-      return o && o.offsetFrames !== a.offsetFrames ? { ...a, offsetFrames: o.offsetFrames } : a;
-    })
+    angles: s.angles.map((a) => ({ ...a, clips: a.clips.map(fresh) }))
   };
 }
 

@@ -1,9 +1,7 @@
 // system:* channels (W0, complete): open a folder, pick a video file.
 
 import { dialog, shell, type BrowserWindow } from 'electron';
-import type { InvokeHandlers } from '../../shared/ipc';
-
-export const VIDEO_EXTENSIONS = ['mov', 'mp4', 'mxf', 'braw', 'mkv', 'avi', 'm4v'];
+import { VIDEO_EXTENSIONS, type InvokeHandlers } from '../../shared/ipc';
 
 export function createSystemHandlers(
   getWindow: () => BrowserWindow | null

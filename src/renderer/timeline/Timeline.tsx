@@ -2,11 +2,19 @@
 // next to two stacked canvases: the static layer (ruler, montage, camera tracks) and the
 // overlay (playhead). Redraws are batched on requestAnimationFrame; while playing only the
 // overlay is redrawn (unless the view has to follow the playhead).
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent
+} from 'react';
 import type { AngleId } from '../../shared/types';
+import { ANGLE_IDS } from '../../shared/types';
 import { framesToTimecode } from '../../shared/time';
 import { segmentIndexAt, toSegments } from '../../shared/edit/cuts';
-import { SYNC_CONFIDENCE_THRESHOLD } from '../../shared/sync/correlate';
+import { allClips, clipAt, findClip } from '../../shared/project';
 import { selectDuration, useStore, type Store } from '../store';
 import { drawPlayhead, drawStatic, rowAt, rowTop, MONTAGE_H, TRACK_H } from './draw';
 import {
@@ -30,12 +38,16 @@ const ZOOM_STEP = 1.5;
 type Drag =
   | { kind: 'seek' }
   | { kind: 'edge'; index: number; moved: boolean }
-  | { kind: 'offset'; id: AngleId; startX: number; startOffset: number; moved: boolean };
+  | { kind: 'offset'; clipId: string; startX: number; startOffset: number; moved: boolean };
+
+type Menu =
+  | { kind: 'plan'; x: number; y: number; index: number; frame: number }
+  | { kind: 'clip'; x: number; y: number; clipId: string };
 
 /** Range the view may scroll over: [min(0, earliest clip), project end). */
 function rangeOf(s: Store): [number, number] {
-  const angles = s.project?.angles ?? [];
-  const start = Math.min(0, ...angles.map((a) => a.offsetFrames));
+  const clips = s.project ? allClips(s.project) : [];
+  const start = Math.min(0, ...clips.map((c) => c.offsetFrames));
   return [start, Math.max(start + 1, selectDuration(s))];
 }
 
@@ -50,7 +62,9 @@ export function Timeline() {
   const { togglePlay, lockSync, unlockSync, nudge, runAutoSync, split, removeSelected, undo, redo } = useStore.getState();
   const hasProject = project !== null;
   const [lockHint, setLockHint] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number; index: number; frame: number } | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [dropAngle, setDropAngle] = useState<AngleId | null>(null);
+  const dropRef = useRef<AngleId | null>(null);
 
   // The plan menu closes on any click outside it, Escape, scroll or window blur.
   useEffect(() => {
@@ -109,7 +123,8 @@ export function Timeline() {
           view: view.current,
           width: w,
           height: h,
-          peaksFor: (p) => getPeaks(p, () => schedule(true))
+          peaksFor: (p) => getPeaks(p, () => schedule(true)),
+          dropAngle: dropRef.current
         });
       }
       top.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -123,8 +138,9 @@ export function Timeline() {
 
     const unsub = useStore.subscribe((s, prev) => {
       if (s.project !== prev.project && (!prev.project || s.project?.name !== prev.project.name)) view.current = null;
-      // Refit when the timeline changes shape on its own: angles added, auto-sync finished.
-      if ((prev.syncing && !s.syncing) || s.project?.angles.length !== prev.project?.angles.length) view.current = null;
+      // Refit when the timeline changes shape on its own: clips added, auto-sync finished.
+      const count = (q: Store) => (q.project ? allClips(q.project).length : 0);
+      if ((prev.syncing && !s.syncing) || count(s) !== count(prev)) view.current = null;
       let staticToo = s.project !== prev.project || s.selection !== prev.selection;
       if (s.frame !== prev.frame && s.playing && view.current) {
         // Follow the playhead while playing: page to it when it leaves the view.
@@ -229,14 +245,13 @@ export function Timeline() {
       const f = xToFrame(x, v);
       s.select(f >= 0 && f < selectDuration(s) ? segmentIndexAt(s.project.cuts, f) : null);
     } else {
-      const a = row.angle;
-      const f = xToFrame(x, v);
-      if (f < a.offsetFrames || f >= a.offsetFrames + a.media.durationFrames) return;
+      const clip = clipAt(row.angle, xToFrame(x, v));
+      if (!clip) return;
       if (s.project.syncLocked) {
         showLockHint();
         return;
       }
-      drag.current = { kind: 'offset', id: a.id, startX: x, startOffset: a.offsetFrames, moved: false };
+      drag.current = { kind: 'offset', clipId: clip.id, startX: x, startOffset: clip.offsetFrames, moved: false };
     }
   };
 
@@ -251,10 +266,7 @@ export function Timeline() {
       let cursor = 'default';
       if (row?.kind === 'ruler') cursor = 'pointer';
       else if (row?.kind === 'montage') cursor = hitCutEdge(s.project.cuts, x, v) !== null ? 'ew-resize' : 'pointer';
-      else if (row?.kind === 'cam' && !s.project.syncLocked) {
-        const f = xToFrame(x, v);
-        if (f >= row.angle.offsetFrames && f < row.angle.offsetFrames + row.angle.media.durationFrames) cursor = 'grab';
-      }
+      else if (row?.kind === 'cam' && !s.project.syncLocked && clipAt(row.angle, xToFrame(x, v))) cursor = 'grab';
       e.currentTarget.style.cursor = cursor;
       return;
     }
@@ -274,7 +286,7 @@ export function Timeline() {
         d.moved = true;
         e.currentTarget.style.cursor = 'grabbing';
       }
-      s.setOffset(d.id, d.startOffset + delta, { record: false });
+      s.setClipOffset(d.clipId, d.startOffset + delta, { record: false });
     }
   };
 
@@ -282,7 +294,7 @@ export function Timeline() {
     drag.current = null;
   };
 
-  // Right click on a plan: select it and open its menu.
+  // Right click on a plan: select it and open its menu. On a camera clip: the clip menu.
   const onContextMenu = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const v = view.current;
@@ -291,16 +303,62 @@ export function Timeline() {
     const r = e.currentTarget.getBoundingClientRect();
     const row = rowAt(e.clientY - r.top, s.project.angles);
     const f = xToFrame(e.clientX - r.left, v);
+    if (row?.kind === 'cam') {
+      const clip = clipAt(row.angle, f);
+      if (clip) setMenu({ kind: 'clip', x: e.clientX, y: e.clientY, clipId: clip.id });
+      return;
+    }
     if (row?.kind !== 'montage' || f < 0 || f >= selectDuration(s)) return;
     const index = segmentIndexAt(s.project.cuts, f);
     s.select(index);
-    setMenu({ x: e.clientX, y: e.clientY, index, frame: f });
+    setMenu({ kind: 'plan', x: e.clientX, y: e.clientY, index, frame: f });
+  };
+
+  // Files dropped on a camera track (its row or its label) join that camera.
+  const dropTarget = (e: ReactDragEvent): AngleId | null => {
+    const s = useStore.getState();
+    if (!s.project || !Array.from(e.dataTransfer.types).includes('Files')) return null;
+    const label = (e.target as HTMLElement).closest?.('.tl-label[data-angle]') as HTMLElement | null;
+    if (label) return Number(label.dataset.angle) as AngleId;
+    const area = areaRef.current?.getBoundingClientRect();
+    if (!area || e.clientX < area.left) return null;
+    const row = rowAt(e.clientY - area.top, s.project.angles);
+    return row?.kind === 'cam' ? row.angle.id : null;
+  };
+  const showDrop = (angle: AngleId | null) => {
+    if (dropRef.current === angle) return;
+    dropRef.current = angle;
+    setDropAngle(angle);
+    redraw.current(true);
+  };
+  const onDragOver = (e: ReactDragEvent) => {
+    const angle = dropTarget(e);
+    showDrop(angle);
+    if (angle === null) return; // the window takes it (automatic grouping)
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragLeave = (e: ReactDragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) showDrop(null);
+  };
+  const onDrop = (e: ReactDragEvent) => {
+    const angle = dropTarget(e);
+    showDrop(null);
+    if (angle === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const paths = Array.from(e.dataTransfer.files)
+      .map((f) => window.api.system.getPathForFile(f))
+      .filter(Boolean);
+    void useStore.getState().addMedia(paths, { angle });
   };
 
   const noFocus = (e: ReactMouseEvent) => e.preventDefault();
   const locked = project.syncLocked;
-  const segments = menu ? toSegments(project.cuts, selectDuration(useStore.getState())) : [];
-  const menuSeg = menu ? segments.find((sg) => sg.index === menu.index) : undefined;
+  const segments = menu?.kind === 'plan' ? toSegments(project.cuts, selectDuration(useStore.getState())) : [];
+  const menuSeg = menu?.kind === 'plan' ? segments.find((sg) => sg.index === menu.index) : undefined;
+  const menuClip = menu?.kind === 'clip' ? findClip(project, menu.clipId) : null;
   return (
     <div className="tl">
       <div className="tl-bar">
@@ -329,17 +387,17 @@ export function Timeline() {
             className={`tl-icon tl-lock${locked ? ' on' : ''}`}
             onMouseDown={noFocus}
             onClick={locked ? unlockSync : lockSync}
-            title={locked ? 'Synchro verrouillée (cliquer pour pouvoir décaler les pistes)' : 'Synchro libre (cliquer pour la verrouiller)'}
+            title={locked ? 'Synchro verrouillée (cliquer pour pouvoir décaler les clips)' : 'Synchro libre (cliquer pour la verrouiller)'}
           >
             <LockIcon open={!locked} />
           </button>
-          {!syncing && !locked && project.angles.filter((a) => a.media.hasAudio).length > 1 && (
+          {!syncing && !locked && allClips(project).filter((c) => c.media.hasAudio).length > 1 && (
             <button className="tl-icon" onMouseDown={noFocus} onClick={() => void runAutoSync()} title="Resynchroniser par le son">
               <ResyncIcon />
             </button>
           )}
         </span>
-        {lockHint && <span className="dim">Déverrouillez la synchro pour décaler une piste.</span>}
+        {lockHint && <span className="dim">Déverrouillez la synchro pour décaler un clip.</span>}
         {syncing && <span className="dim">Synchronisation…</span>}
         <span className="tl-spacer" />
         <button className="tl-icon" onMouseDown={noFocus} onClick={() => zoomButton(1 / ZOOM_STEP)} title="Dézoomer (Ctrl+molette)">
@@ -349,13 +407,18 @@ export function Timeline() {
           <ZoomIcon plus />
         </button>
       </div>
-      <div className="tl-body">
+      <div className="tl-body" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
         <div className="tl-labels">
           <div className="tl-label" style={{ top: rowTop('montage'), height: MONTAGE_H }}>
             Montage
           </div>
           {project.angles.map((a, i) => (
-            <div key={a.id} className="tl-label" data-angle={a.id} style={{ top: rowTop(i), height: TRACK_H }}>
+            <div
+              key={a.id}
+              className={`tl-label${dropAngle === a.id ? ' drop' : ''}`}
+              data-angle={a.id}
+              style={{ top: rowTop(i), height: TRACK_H }}
+            >
               <span className="tl-swatch" />
               <span className="tl-name">
                 {a.id} Cam {LETTERS[a.id - 1]}
@@ -365,7 +428,7 @@ export function Timeline() {
                 disabled={locked}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => nudge(a.id, -1)}
-                title="Décaler d'une image vers la gauche"
+                title="Décaler toute la caméra d'une image vers la gauche"
               >
                 ‹
               </button>
@@ -374,7 +437,7 @@ export function Timeline() {
                 disabled={locked}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => nudge(a.id, 1)}
-                title="Décaler d'une image vers la droite"
+                title="Décaler toute la caméra d'une image vers la droite"
               >
                 ›
               </button>
@@ -392,19 +455,41 @@ export function Timeline() {
             onPointerCancel={onPointerUp}
             onContextMenu={onContextMenu}
           />
-          {project.angles.map((a, i) =>
-            a.syncConfidence !== undefined && a.syncConfidence < SYNC_CONFIDENCE_THRESHOLD ? (
-              <div key={a.id} className="tl-uncertain" style={{ top: rowTop(i), height: TRACK_H }}>
-                <span>synchro incertaine</span>
-              </div>
-            ) : null
-          )}
         </div>
       </div>
-      {menu && menuSeg && (
+      {menu?.kind === 'clip' && menuClip && (
+        <div className="tl-menu" role="menu" style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>
+          <div className="tl-menu-title dim">{menuClip.clip.media.path.split(/[\\/]/).pop()}</div>
+          {ANGLE_IDS.filter((id) => id !== menuClip.angle.id).map((id) => (
+            <button
+              key={id}
+              role="menuitem"
+              data-angle={id}
+              onClick={() => {
+                useStore.getState().moveClip(menu.clipId, id);
+                setMenu(null);
+              }}
+            >
+              <span className="tl-swatch" />
+              Déplacer vers la caméra {id}
+            </button>
+          ))}
+          <hr />
+          <button
+            role="menuitem"
+            onClick={() => {
+              useStore.getState().removeClip(menu.clipId);
+              setMenu(null);
+            }}
+          >
+            Retirer ce clip
+          </button>
+        </div>
+      )}
+      {menu?.kind === 'plan' && menuSeg && (
         <div className="tl-menu" role="menu" style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>
           {project.angles.map((a) => {
-            const covers = a.offsetFrames < menuSeg.end && a.offsetFrames + a.media.durationFrames > menuSeg.start;
+            const covers = a.clips.some((c) => c.offsetFrames < menuSeg.end && c.offsetFrames + c.media.durationFrames > menuSeg.start);
             const current = a.id === menuSeg.angle;
             return (
               <button
@@ -413,7 +498,7 @@ export function Timeline() {
                 data-angle={a.id}
                 className={current ? 'current' : undefined}
                 disabled={!covers}
-                title={covers ? undefined : "Cet angle ne filme pas pendant ce plan"}
+                title={covers ? undefined : 'Cette caméra ne filme pas pendant ce plan'}
                 onClick={() => {
                   useStore.getState().setSegmentAngle(menu.index, a.id);
                   setMenu(null);

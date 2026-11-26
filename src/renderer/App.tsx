@@ -1,5 +1,6 @@
 // Single screen (PLAN §8): empty state = whole window is a drop zone; otherwise
-// header + program + angle grid + timeline. The whole window always accepts drops.
+// header + program + angle grid + timeline. The whole window always accepts drops (files and
+// folders, grouped into cameras); a drop on a camera track adds to that camera (Timeline).
 import { useState, type DragEvent } from 'react';
 import { Header } from './Header';
 import { AngleGrid, ProgramView } from './player';
@@ -16,9 +17,11 @@ function droppedPaths(e: DragEvent): string[] {
 function EmptyState({ dragging }: { dragging: boolean }) {
   const loadLast = useStore((s) => s.loadLast);
   const message = useStore((s) => s.message);
+  const importing = useStore((s) => s.importing);
   return (
     <div className={`empty${dragging ? ' dragging' : ''}`}>
-      <div className="drop-label">Déposez 1 à 4 vidéos</div>
+      <div className="drop-label">Déposez vos vidéos (jusqu'à 4 caméras, plusieurs clips par caméra)</div>
+      {importing && <div className="dim">Lecture des fichiers…</div>}
       <button className="link dim" onClick={() => void loadLast()}>
         Rouvrir le dernier projet
       </button>
@@ -79,7 +82,7 @@ function HelpLine() {
           <kbd>{s.keys}</kbd> {s.action}
         </span>
       ))}
-      <span>Clic droit sur un plan : plus d'options</span>
+      <span>Clic droit sur un plan ou un clip : plus d'options</span>
     </footer>
   );
 }

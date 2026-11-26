@@ -1,6 +1,7 @@
 // 2x2 grid of slaved angle tiles (PLAN §8): badge, active outline, black out of range,
-// inline proxy progress / error with one action, click = key, brief blink on a refused key.
-// The <video> elements are driven by engine.ts, never by React.
+// inline preparation progress / error with one action, click = key, brief blink on a refused key.
+// Each tile holds ONE <video>: the clip of its camera under the playhead (or the next one during
+// a hole). The <video> elements are driven by engine.ts, never by React.
 
 import { useState, type MouseEvent } from 'react';
 import { toMediaUrl } from '../../shared/ipc';
@@ -8,26 +9,24 @@ import type { AngleId } from '../../shared/types';
 import { ANGLE_IDS } from '../../shared/types';
 import { useStore } from '../store';
 import { registerVideo } from './engine';
-import { isPlayable } from './sync';
+import { isPlayable, playerClip } from './sync';
 import './player.css';
 
 function Tile({ id }: { id: AngleId }) {
-  const angle = useStore((s) => s.project?.angles.find((a) => a.id === id));
+  const clip = useStore((s) => playerClip(s.project?.angles.find((a) => a.id === id), s.frame));
+  const clipCount = useStore((s) => s.project?.angles.find((a) => a.id === id)?.clips.length ?? 0);
   const active = useStore((s) => s.activeAngle === id);
-  const onAir = useStore((s) => {
-    const a = s.project?.angles.find((x) => x.id === id);
-    return !!a && isPlayable(a, s.frame);
-  });
+  const onAir = useStore((s) => isPlayable(playerClip(s.project?.angles.find((a) => a.id === id), s.frame), s.frame));
   const flashNonce = useStore((s) => (s.flash?.angle === id ? s.flash.nonce : null));
   const pressAngle = useStore((s) => s.pressAngle);
-  const retryAngle = useStore((s) => s.retryAngle);
-  const relocateAngle = useStore((s) => s.relocateAngle);
+  const retryClip = useStore((s) => s.retryClip);
+  const relocateClip = useStore((s) => s.relocateClip);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0); // remounts the <video> after a playback error
 
-  if (!angle) return <div className="tile" data-angle={id} />;
+  if (!clip) return <div className="tile" data-angle={id} />;
 
-  const { proxy } = angle;
+  const { proxy } = clip;
   const src = proxy.status === 'ready' && proxy.videoPath ? toMediaUrl(proxy.videoPath) : null;
   const error = proxy.status === 'error' ? (proxy.error ?? 'Préparation de la vidéo impossible.') : src ? videoError : null;
   const relocate = proxy.status === 'error' && proxy.errorKind === 'missing';
@@ -36,7 +35,7 @@ function Tile({ id }: { id: AngleId }) {
     e.stopPropagation();
     if (videoError) setAttempt((n) => n + 1);
     setVideoError(null);
-    void (relocate ? relocateAngle(id) : retryAngle(id));
+    void (relocate ? relocateClip(clip.id) : retryClip(clip.id));
   };
 
   return (
@@ -47,8 +46,8 @@ function Tile({ id }: { id: AngleId }) {
     >
       {src && (
         <video
-          key={`${src}#${attempt}`}
-          ref={(el) => registerVideo(id, el)}
+          key={`${clip.id}#${src}#${attempt}`}
+          ref={(el) => registerVideo(id, clip.id, el)}
           src={src}
           preload="auto"
           muted
@@ -61,7 +60,10 @@ function Tile({ id }: { id: AngleId }) {
       <span className="badge">{id}</span>
       {error ? (
         <div className="status">
-          <span className="danger">{error}</span>
+          <span className="danger">
+            {clipCount > 1 ? `${clip.media.path.split(/[\\/]/).pop()} : ` : ''}
+            {error}
+          </span>
           <button onClick={act}>{relocate ? 'Retrouver le fichier' : 'Réessayer'}</button>
         </div>
       ) : (

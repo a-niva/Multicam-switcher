@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { formatFps, MediaError, parseProbe, pickFps } from './probe';
+import { cameraSignature, formatFps, MediaError, parseProbe, pickFps } from './probe';
 
 const load = (name: string): unknown =>
   JSON.parse(readFileSync(join(__dirname, 'testdata', name), 'utf8'));
@@ -17,6 +17,7 @@ describe('parseProbe', () => {
       height: 540,
       fps: { num: 25, den: 1 },
       durationFrames: 500,
+      camera: 'Lavc62.11.100 libx264',
       hasAudio: true
     });
     expect(audioDelaySec).toBe(0);
@@ -31,6 +32,16 @@ describe('parseProbe', () => {
     expect(media.startTimecode).toBe('18:22:41:07');
     expect(media.hasAudio).toBe(true);
     expect(media.isRaw).toBe(false);
+    expect(media.camera).toBe('Sony XAVC'); // major_brand XAVC
+    expect(media.createdAt).toBe('2026-10-04T18:22:41.000000Z');
+  });
+
+  it('camera signature: make/model tags first, then known brands', () => {
+    const canon = parseProbe(load('canon-eosrp-2997-no-nbframes.json'), 'MVI_0137.MP4').media;
+    expect(canon.camera).toBe('Canon'); // compatible brand CAEP
+    expect(cameraSignature({ 'com.apple.quicktime.make': 'Apple', 'com.apple.quicktime.model': 'iPhone 15' }, {})).toBe('Apple iPhone 15');
+    expect(cameraSignature({ major_brand: 'isom' }, { encoder: 'GoPro AVC encoder' })).toBe('GoPro AVC encoder');
+    expect(cameraSignature({ major_brand: 'isom' }, {})).toBeUndefined();
   });
 
   it('Canon EOS RP 29.97 without nb_frames: duration x fps, AAC priming delay, no timecode', () => {

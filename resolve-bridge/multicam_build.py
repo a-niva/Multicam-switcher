@@ -9,6 +9,8 @@ Rules come from docs/DECISIONS.md (validated on Resolve Studio 20.0.0.49):
     endFrame     = srcOut                        # exclusive
     recordFrame  = T0 + recIn                    # absolute
     trackIndex   = track.index, mediaType = 1 (video) / 2 (audio), always explicit
+Plan v2: plan["sources"] holds one entry per clip (a camera may have several clips); every item
+names its clip by index: item["source"]. Each clip file is imported once.
 Anti-crash rules: never reuse a project/timeline name, stop at the first failure (nothing chained
 after a refused call), no OTIO import here.
 
@@ -73,15 +75,16 @@ def validate(plan, plan_dir):
         fps = plan["fps"]
         if not (int(fps["num"]) > 0 and int(fps["den"]) > 0):
             errors.append("cadence invalide")
-        sources = {s["angle"]: s for s in plan["sources"]}
+        sources = list(plan["sources"])
         tracks = plan["tracks"]
     except (KeyError, TypeError) as e:
         return [f"plan incomplet ({e})"]
-    for a, s in sources.items():
+    for n, s in enumerate(sources):
+        name = f"clip {n + 1} ({os.path.basename(str(s.get('path', '')))})"
         if not isinstance(s.get("durationFrames"), int) or s["durationFrames"] <= 0:
-            errors.append(f"angle {a} : durée invalide")
+            errors.append(f"{name} : durée invalide")
         if not os.path.isfile(source_path(s, plan_dir)):
-            errors.append(f"angle {a} : fichier introuvable {source_path(s, plan_dir)}")
+            errors.append(f"{name} : fichier introuvable {source_path(s, plan_dir)}")
     seen = set()
     for t in tracks:
         kind, idx = t.get("kind"), t.get("index")
@@ -95,12 +98,13 @@ def validate(plan, plan_dir):
         items = t.get("items", [])
         n_before = len(errors)
         for i in items:
-            src = sources.get(i.get("angle"))
+            ref = i.get("source")
             ints = all(isinstance(i.get(k), int) and not isinstance(i.get(k), bool)
-                       for k in ("srcIn", "srcOut", "recIn"))
+                       for k in ("source", "srcIn", "srcOut", "recIn"))
+            src = sources[ref] if ints and 0 <= ref < len(sources) else None
             if src is None:
-                errors.append(f"{label} : angle {i.get('angle')} absent des sources")
-            elif not ints or not (0 <= i["srcIn"] < i["srcOut"] <= src["durationFrames"]) or i["recIn"] < 0:
+                errors.append(f"{label} : clip {ref} absent du plan ou élément invalide")
+            elif not (0 <= i["srcIn"] < i["srcOut"] <= src["durationFrames"]) or i["recIn"] < 0:
                 errors.append(f"{label} : élément hors bornes {i} (clip de {src['durationFrames']} images)")
         if len(errors) > n_before:
             continue
@@ -163,19 +167,24 @@ def build(resolve, plan, plan_dir, prefix, state):
         raise BuildError(f"réglage de la cadence {fps_setting(plan['fps'])} refusé par Resolve")
 
     mp = proj.GetMediaPool()
-    mpi = {}
+    mpi = {}  # source index -> MediaPoolItem
+    by_path = {}
     sources = plan["sources"]
     for n, s in enumerate(sources):
-        progress(f"Import de l'angle {s['angle']}", 0.2 + 0.3 * n / max(1, len(sources)))
+        progress(f"Import du clip {n + 1}/{len(sources)} (caméra {s['angle']})", 0.2 + 0.3 * n / max(1, len(sources)))
         path = source_path(s, plan_dir)
-        res = mp.ImportMedia([path])
-        if not res:
-            raise BuildError(f"Resolve refuse d'importer {path}")
-        frames = int(res[0].GetClipProperty("Frames") or 0)
+        key = os.path.normcase(os.path.abspath(path))
+        if key not in by_path:  # one import per file, even if two clips point to it
+            res = mp.ImportMedia([path])
+            if not res:
+                raise BuildError(f"Resolve refuse d'importer {path}")
+            by_path[key] = res[0]
+        item = by_path[key]
+        frames = int(item.GetClipProperty("Frames") or 0)
         if frames < s["durationFrames"]:
             raise BuildError(f"{os.path.basename(path)} : Resolve voit {frames} images, le plan en attend "
                              f"{s['durationFrames']}")
-        mpi[s["angle"]] = res[0]
+        mpi[n] = item
 
     progress("Création de la timeline", 0.55)
     tl_name = safe_name(plan["name"])
@@ -198,7 +207,7 @@ def build(resolve, plan, plan_dir, prefix, state):
     infos, wanted = [], []
     for t in plan["tracks"]:
         for i in t["items"]:
-            infos.append({"mediaPoolItem": mpi[i["angle"]], "startFrame": i["srcIn"], "endFrame": i["srcOut"],
+            infos.append({"mediaPoolItem": mpi[i["source"]], "startFrame": i["srcIn"], "endFrame": i["srcOut"],
                           "recordFrame": T0 + i["recIn"], "trackIndex": t["index"],
                           "mediaType": 1 if t["kind"] == "video" else 2})
             wanted.append([t["kind"], t["index"]])
@@ -213,10 +222,22 @@ def build(resolve, plan, plan_dir, prefix, state):
     return tl, mpi
 
 
+def media_key(m):
+    """Identity of a MediaPoolItem: its media id (two clips may share a file name), else its name."""
+    if m is None:
+        return None
+    try:
+        mid = m.GetMediaId()
+    except Exception:  # noqa: BLE001 - older API without GetMediaId
+        mid = None
+    return mid or m.GetName()
+
+
 def verify(tl, plan, mpi):
     """Full read-back against the plan. Returns (ok, rows)."""
     T0 = tl.GetStartFrame()
-    names = {a: m.GetName() for a, m in mpi.items()}
+    names = {n: m.GetName() for n, m in mpi.items()}
+    keys = {n: media_key(m) for n, m in mpi.items()}
     rows, ok = [], True
     for kind in ("video", "audio"):
         need = max([t["index"] for t in plan["tracks"] if t["kind"] == kind] or [1])
@@ -240,8 +261,8 @@ def verify(tl, plan, mpi):
             tt = g.GetTrackTypeAndIndex() or [None, None]
             actual = (g.GetStart() - T0, g.GetDuration(), g.GetLeftOffset(), g.GetEnd() - g.GetStart(),
                       m.GetName() if m else None, tt[0], int(tt[1]) if tt[1] is not None else None)
-            want = (e["recIn"], dur, e["srcIn"], dur, names[e["angle"]], t["kind"], t["index"])
-            good = actual == want
+            want = (e["recIn"], dur, e["srcIn"], dur, names[e["source"]], t["kind"], t["index"])
+            good = actual == want and media_key(m) == keys[e["source"]]
             ok &= good
             rows.append(f"{label} {'OK ' if good else 'BAD'} rec={actual[0]} dur={actual[1]} srcIn={actual[2]} "
                         f"clip={actual[4]}" + ("" if good else f"  attendu rec={want[0]} dur={want[1]} "

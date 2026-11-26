@@ -1,14 +1,36 @@
-// media:* channels (lot A): ffprobe -> MediaInfo, cached proxy jobs (2 in parallel), file reads.
+// media:* channels (lot A): folder scan, ffprobe -> MediaInfo, cached proxy jobs (2 in parallel), file reads.
 
-import { readFile } from 'node:fs/promises';
-import { resolve, sep } from 'node:path';
-import type { InvokeHandlers, MainContext, MediaAddResult } from '../../shared/ipc';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { extname, join, resolve, sep } from 'node:path';
+import { VIDEO_EXTENSIONS, type InvokeHandlers, type MainContext, type MediaAddResult, type MediaScanResult } from '../../shared/ipc';
 import { rationalEquals } from '../../shared/time';
-import type { Angle, ProxyInfo, Rational } from '../../shared/types';
+import type { Clip, ProxyInfo, Rational } from '../../shared/types';
 import { buildCache, cacheDirFor, createQueue, readCache, readyProxy } from './pipeline';
-import { formatFps, MediaError, probeFile } from './probe';
+import { formatFps, MediaError, probeFile, type ProbeResult } from './probe';
 
 const PARALLEL_JOBS = 2;
+
+/** Folders are walked this deep at most (a card holds a few levels: PRIVATE\M4ROOT\CLIP). */
+const MAX_DEPTH = 8;
+
+function isVideoFile(name: string): boolean {
+  return VIDEO_EXTENSIONS.includes(extname(name).slice(1).toLowerCase());
+}
+
+/** Video files under `dir` (recursive, sorted by name), hidden folders skipped. */
+export async function listVideos(dir: string, depth = 0): Promise<string[]> {
+  if (depth > MAX_DEPTH) return [];
+  const entries = await readdir(dir, { withFileTypes: true });
+  entries.sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }));
+  const out: string[] = [];
+  for (const e of entries) {
+    if (e.name.startsWith('.') || e.name.startsWith('._')) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...(await listVideos(p, depth + 1)));
+    else if (e.isFile() && isVideoFile(e.name)) out.push(p);
+  }
+  return out;
+}
 
 function reason(e: unknown): string {
   if (e instanceof MediaError) return e.message;
@@ -18,10 +40,20 @@ function reason(e: unknown): string {
 
 export function createMediaHandlers(
   ctx: MainContext
-): InvokeHandlers<'media:add' | 'media:readPeaks' | 'media:readSyncPcm'> {
+): InvokeHandlers<'media:scan' | 'media:add' | 'media:readPeaks' | 'media:readSyncPcm'> {
   const enqueue = createQueue(PARALLEL_JOBS);
   /** Current ProxyInfo of jobs not finished yet, by cache folder (dedupes re-adds of the same file). */
   const inFlight = new Map<string, ProxyInfo>();
+  /** ffprobe results by cache folder (path + size + mtime): media:scan then media:add probe once. */
+  const probes = new Map<string, ProbeResult>();
+
+  async function probeCached(dir: string, path: string): Promise<ProbeResult> {
+    const hit = probes.get(dir);
+    if (hit) return { ...hit, media: { ...hit.media, path } };
+    const probe = await probeFile(path);
+    probes.set(dir, probe);
+    return probe;
+  }
 
   async function readCacheFile(path: string): Promise<ArrayBuffer> {
     const root = resolve(ctx.paths.cache).toLowerCase() + sep;
@@ -31,14 +63,50 @@ export function createMediaHandlers(
   }
 
   return {
+    'media:scan': async (paths): Promise<MediaScanResult> => {
+      const result: MediaScanResult = { files: [], rejected: [] };
+      const seen = new Set<string>();
+      for (const p of paths) {
+        let files: string[];
+        try {
+          files = (await stat(p)).isDirectory() ? await listVideos(p) : [p];
+        } catch (e) {
+          result.rejected.push({ path: p, reason: reason(e), errorKind: 'missing' });
+          continue;
+        }
+        for (const path of files) {
+          const key = resolve(path).toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          try {
+            const dir = await cacheDirFor(ctx.paths.cache, path);
+            const { media } = await probeCached(dir, path); // fresh tags, even for files cached by an older version
+            result.files.push({
+              path,
+              ...(media.camera ? { camera: media.camera } : {}),
+              ...(media.createdAt ? { createdAt: media.createdAt } : {})
+            });
+          } catch (e) {
+            result.rejected.push({ path, reason: reason(e), errorKind: 'missing' });
+          }
+        }
+      }
+      return result;
+    },
+
     'media:add': async (req): Promise<MediaAddResult> => {
-      const result: MediaAddResult = { angles: [], rejected: [] };
+      const result: MediaAddResult = { clips: [], rejected: [] };
       let refFps: Rational | undefined = req.fps;
       for (const { id, path } of req.items) {
         try {
           const dir = await cacheDirFor(ctx.paths.cache, path);
           const cached = inFlight.has(dir) ? null : await readCache(dir);
-          const probe = cached ? { media: { ...cached, path }, audioDelaySec: 0 } : await probeFile(path);
+          const tags = probes.get(dir)?.media;
+          const probe = cached
+            ? { media: { ...cached, camera: tags?.camera ?? cached.camera, createdAt: tags?.createdAt ?? cached.createdAt, path }, audioDelaySec: 0 }
+            : await probeCached(dir, path);
+          if (probe.media.camera === undefined) delete probe.media.camera;
+          if (probe.media.createdAt === undefined) delete probe.media.createdAt;
           const { media } = probe;
           if (refFps && !rationalEquals(media.fps, refFps)) {
             throw new MediaError(
@@ -71,8 +139,8 @@ export function createMediaHandlers(
               }
             });
           }
-          const angle: Angle = { id, media, proxy, offsetFrames: 0 };
-          result.angles.push(angle);
+          const clip: Clip = { id, media, proxy, offsetFrames: 0 };
+          result.clips.push(clip);
         } catch (e) {
           // A refused file (absent, unreadable, wrong rate) needs another file: "Relocaliser".
           result.rejected.push({ path, reason: reason(e), errorKind: 'missing' });

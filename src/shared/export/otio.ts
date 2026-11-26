@@ -4,8 +4,9 @@
 // OUTPUT: a JSON string, an "OTIO_SCHEMA": "Timeline.1" document named plan.name, with
 // global_start_time = 01:00:00:00 at plan.fps (Resolve's default timeline start), holding one
 // "Track.1" per plan track, in plan order (kind "Video" / "Audio", name = track name). Each track
-// holds its items sorted by recIn, with "Gap.1" fillers before / between them; each item is a
-// "Clip.1" whose media_reference is an "ExternalReference.1".
+// holds its items sorted by recIn, with "Gap.1" fillers before / between them (offsets, holes
+// between the clips of a camera, montage parts where its camera does not film); each item is a
+// "Clip.1" whose media_reference is an "ExternalReference.1" to plan.sources[item.source].
 // S4 RULES (verified in Resolve 20, any other variant is refused):
 //   - target_url = the plain Windows path of the source (C:\...\cam1.mov), NOT a file:/// URL;
 //   - available_range = { start: source TC in frames, duration: source.durationFrames };
@@ -28,15 +29,14 @@ export function toOtio(plan: TimelinePlan): string {
     duration: rt(duration)
   });
 
-  const sources = new Map(plan.sources.map((s) => [s.angle, s]));
   const sourceTc = (tc?: string) => (tc ? timecodeToFrames(tc, plan.fps) : 0);
 
   const tracks = plan.tracks.map((track) => {
     const children: Json[] = [];
     let cursor = 0;
     for (const item of [...track.items].sort((a, b) => a.recIn - b.recIn)) {
-      const src = sources.get(item.angle);
-      if (!src) throw new Error(`Plan invalide : pas de source pour l'angle ${item.angle}.`);
+      const src = plan.sources[item.source];
+      if (!src) throw new Error(`Plan invalide : pas de clip n° ${item.source}.`);
       if (item.recIn < cursor) throw new Error(`Plan invalide : chevauchement sur ${track.name}.`);
       if (item.recIn > cursor) {
         children.push({

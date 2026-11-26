@@ -29,10 +29,10 @@ function plan(): TimelinePlan {
     fps: { num: 25, den: 1 },
     durationFrames: 300,
     sources: [
-      { angle: 2, path: join(dir, 'other', 'b.mp4'), durationFrames: 250 },
-      { angle: 1, path: join(dir, 'cam', 'a.mp4'), durationFrames: 300 }
+      { id: 'a2c1', angle: 2, path: join(dir, 'other', 'b.mp4'), durationFrames: 250 },
+      { id: 'a1c1', angle: 1, path: join(dir, 'cam', 'a.mp4'), durationFrames: 300 }
     ],
-    tracks: [{ kind: 'video', index: 1, name: 'Cam 1', items: [{ angle: 1, srcIn: 0, srcOut: 300, recIn: 0 }] }]
+    tracks: [{ kind: 'video', index: 1, name: 'Cam 1', items: [{ source: 1, srcIn: 0, srcOut: 300, recIn: 0 }] }]
   };
 }
 

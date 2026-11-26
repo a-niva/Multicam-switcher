@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { MainContext, MediaProgress } from '../../shared/ipc';
-import type { AngleId, ProxyInfo } from '../../shared/types';
+import type { ProxyInfo } from '../../shared/types';
 import { createMediaHandlers } from './handlers';
 import { SAMPLES_PER_WINDOW } from './peaks';
 import { run, toolPath } from './tools';
@@ -36,7 +36,7 @@ const check = (ok: boolean, what: string) => {
 async function main(): Promise<void> {
   console.log(`cache: ${cache}`);
   const items = expected.angles.map((a: { angle: number; file: string }) => ({
-    id: a.angle as AngleId,
+    id: `fixture${a.angle}`,
     path: resolve(root, a.file)
   }));
 
@@ -52,12 +52,12 @@ async function main(): Promise<void> {
   );
   let t0 = Date.now();
   const first = await media['media:add']({ items });
-  check(first.rejected.length === 0 && first.angles.length === 4, `add: 4 accepted (${Date.now() - t0} ms)`);
-  check(first.angles.every((a) => a.proxy.status === 'pending'), 'add: proxies pending');
+  check(first.rejected.length === 0 && first.clips.length === 4, `add: 4 accepted (${Date.now() - t0} ms)`);
+  check(first.clips.every((a) => a.proxy.status === 'pending'), 'add: proxies pending');
   await done;
   console.log(`     jobs finished in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
-  for (const a of first.angles) {
+  for (const a of first.clips) {
     const p = final.get(a.media.path)!;
     const name = a.media.path.split(/[\\/]/).pop();
     check(p.status === 'ready', `${name}: ready ${p.error ?? ''} (${progressSeen.get(a.media.path)} progress events)`);
@@ -98,7 +98,7 @@ async function main(): Promise<void> {
   t0 = Date.now();
   const second = await media['media:add']({ items, fps: { num: 25, den: 1 } });
   const ms = Date.now() - t0;
-  check(second.angles.length === 4 && second.angles.every((a) => a.proxy.status === 'ready'), `re-add: all ready from cache`);
+  check(second.clips.length === 4 && second.clips.every((a) => a.proxy.status === 'ready'), `re-add: all ready from cache`);
   check(ms < 500, `re-add: ${ms} ms`);
 
   // 3. Refusals.
@@ -106,14 +106,14 @@ async function main(): Promise<void> {
   writeFileSync(notVideo, 'hello');
   const bad = await media['media:add']({
     items: [
-      { id: 1, path: items[0].path },
-      { id: 2, path: notVideo },
-      { id: 3, path: join(cache, 'missing.mp4') }
+      { id: 'x1', path: items[0].path },
+      { id: 'x2', path: notVideo },
+      { id: 'x3', path: join(cache, 'missing.mp4') }
     ],
     fps: { num: 24000, den: 1001 }
   });
   bad.rejected.forEach((r) => console.log(`     rejected ${r.path.split(/[\\/]/).pop()}: ${r.reason}`));
-  check(bad.angles.length === 0 && bad.rejected.length === 3, 'refusals: fps mismatch, unreadable, missing');
+  check(bad.clips.length === 0 && bad.rejected.length === 3, 'refusals: fps mismatch, unreadable, missing');
 
   console.log(failures === 0 ? 'ALL OK' : `${failures} FAILURE(S)`);
   process.exit(failures === 0 ? 0 : 1);

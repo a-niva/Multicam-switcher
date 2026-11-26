@@ -1,16 +1,15 @@
 // The sync job itself, shared by the worker and the no-Worker fallback (tests, Node).
 
-import type { AngleId } from '../../shared/types';
 import { correlate, type CorrelationResult } from '../../shared/sync/correlate';
 
 export interface SyncInput {
-  /** Reference PCM (angle 1, or the first angle with audio). */
+  /** Reference PCM (the reference clip, or a relay clip). */
   ref: Int16Array;
-  /** Other angles' PCM, same sample rate. */
-  others: { id: AngleId; pcm: Int16Array }[];
+  /** Other clips' PCM, same sample rate (id = clip id). */
+  others: { id: string; pcm: Int16Array }[];
 }
 
-export type SyncOutput = ({ id: AngleId } & CorrelationResult)[];
+export type SyncOutput = ({ id: string } & CorrelationResult)[];
 
 export type SyncReply = { ok: true; results: SyncOutput } | { ok: false; error: string };
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeProject } from '../../../test/helpers';
 import { frameAtTime } from '../../shared/time';
-import { audibleAngle, clipTime, clockPosition, slaveAction } from './sync';
+import { audibleAngle, clipTime, clockPosition, isPlayable, playerClip, slaveAction } from './sync';
 
 const NTSC = { num: 24000, den: 1001 };
 const PAL = { num: 25, den: 1 };
@@ -9,7 +9,7 @@ const PAL = { num: 25, den: 1 };
 describe('clipTime', () => {
   it('places frame N at the middle of clip frame N - offset (25 fps)', () => {
     const p = makeProject({ angles: 2, offsets: [0, 37], durationFrames: 500 });
-    const [a1, a2] = p.angles;
+    const [a1, a2] = p.angles.map((x) => x.clips[0]);
     expect(clipTime(0, a1, PAL)).toBeCloseTo(0.02, 12);
     expect(clipTime(100, a1, PAL)).toBeCloseTo(4.02, 12);
     expect(clipTime(37, a2, PAL)).toBeCloseTo(0.02, 12);
@@ -18,7 +18,7 @@ describe('clipTime', () => {
 
   it('uses the exact rational rate at 24000/1001', () => {
     const p = makeProject({ fps: NTSC, angles: 2, offsets: [0, 112], durationFrames: 100000 });
-    const [a1, a2] = p.angles;
+    const [a1, a2] = p.angles.map((x) => x.clips[0]);
     // frame 24 at 23.976 fps: (24.5 * 1001) / 24000
     expect(clipTime(24, a1, NTSC)).toBeCloseTo((24.5 * 1001) / 24000, 12);
     // one hour of frames: drift vs 24 fps would be 3.6 s
@@ -29,7 +29,7 @@ describe('clipTime', () => {
   it('round-trips with frameAtTime: the video shows exactly clip frame N - offset', () => {
     for (const fps of [PAL, NTSC]) {
       const p = makeProject({ fps, angles: 1, offsets: [250], durationFrames: 200000 });
-      const a = p.angles[0];
+      const a = p.angles[0].clips[0];
       for (const f of [250, 251, 1000, 54321, 199999 + 250]) {
         expect(frameAtTime(clipTime(f, a, fps)!, fps)).toBe(f - 250);
       }
@@ -38,7 +38,7 @@ describe('clipTime', () => {
 
   it('is null outside the clip (before the offset and at offset + duration)', () => {
     const p = makeProject({ angles: 1, offsets: [10], durationFrames: 50 });
-    const a = p.angles[0];
+    const a = p.angles[0].clips[0];
     expect(clipTime(9, a, PAL)).toBeNull();
     expect(clipTime(9.9, a, PAL)).toBeNull();
     expect(clipTime(10, a, PAL)).not.toBeNull();
@@ -48,12 +48,12 @@ describe('clipTime', () => {
 
   it('handles negative offsets (clip started before the timeline)', () => {
     const p = makeProject({ angles: 1, offsets: [-112], durationFrames: 500 });
-    expect(clipTime(0, p.angles[0], PAL)).toBeCloseTo(112.5 / 25, 12);
+    expect(clipTime(0, p.angles[0].clips[0], PAL)).toBeCloseTo(112.5 / 25, 12);
   });
 
   it('follows the fractional clock position while playing', () => {
     const p = makeProject({ angles: 1, offsets: [0] });
-    expect(clipTime(10.5, p.angles[0], PAL)).toBeCloseTo(11 / 25, 12);
+    expect(clipTime(10.5, p.angles[0].clips[0], PAL)).toBeCloseTo(11 / 25, 12);
   });
 });
 
@@ -120,5 +120,37 @@ describe('audibleAngle', () => {
   it('is null when nothing covers the frame', () => {
     const p = makeProject({ angles: 1, durationFrames: 10 });
     expect(audibleAngle(p, 10)).toBeNull();
+  });
+});
+
+describe('one player per angle, several clips', () => {
+  // Angle 1: clip A [0, 100), hole [100, 150), clip B [150, 250). Angle 2: one clip [0, 100).
+  const p = makeProject({
+    angles: [{ clips: [{}, { offsetFrames: 150 }] }, {}],
+    durationFrames: 100
+  });
+  const [a, b] = p.angles[0].clips;
+
+  it('holds the clip covering the frame, the next one during a hole, the last one after the end', () => {
+    expect(playerClip(p.angles[0], 0)?.id).toBe(a.id);
+    expect(playerClip(p.angles[0], 99)?.id).toBe(a.id);
+    expect(playerClip(p.angles[0], 100)?.id).toBe(b.id); // hole: the next clip is preloaded
+    expect(playerClip(p.angles[0], 149)?.id).toBe(b.id);
+    expect(playerClip(p.angles[0], 150)?.id).toBe(b.id);
+    expect(playerClip(p.angles[0], 400)?.id).toBe(b.id);
+    expect(playerClip(undefined, 0)).toBeNull();
+  });
+
+  it('plays a clip only where it covers the frame (black in the hole)', () => {
+    expect(isPlayable(b, 120)).toBe(false);
+    expect(isPlayable(b, 150)).toBe(true);
+    expect(clipTime(120, b, PAL)).toBeNull();
+    expect(clipTime(160, b, PAL)).toBeCloseTo(10.5 / 25, 12); // (frame - clip offset + 0.5) / fps
+  });
+
+  it('the sound follows the clip covering the frame', () => {
+    expect(audibleAngle(p, 50)).toBe(1);
+    expect(audibleAngle(p, 120)).toBeNull();
+    expect(audibleAngle(p, 160)).toBe(1);
   });
 });
