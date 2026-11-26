@@ -1,0 +1,96 @@
+/* Lot C: program view and angle grid. Tokens come from styles.css (:root). */
+
+.program {
+  position: relative;
+  height: 100%;
+  background: #000;
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.program canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.program .badge {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-3);
+  color: var(--angle);
+  font-weight: 600;
+}
+
+.angle-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-2);
+  height: 100%;
+}
+
+.tile {
+  position: relative;
+  background: #000;
+  border-radius: var(--radius);
+  overflow: hidden;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+.tile.has-angle {
+  cursor: pointer;
+}
+.tile.active {
+  outline: 2px solid var(--angle);
+  outline-offset: -2px;
+}
+.tile video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.tile.off video {
+  visibility: hidden;
+}
+.tile .badge {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-2);
+  color: var(--angle);
+  font-weight: 600;
+  text-shadow: 0 0 3px #000;
+}
+.tile .status {
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+.tile .bar {
+  align-self: stretch;
+  height: 2px;
+  background: var(--surface-2);
+}
+.tile .bar > div {
+  height: 100%;
+  background: var(--angle);
+}
+.tile .flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 2px var(--angle);
+  background: color-mix(in srgb, var(--angle) 18%, transparent);
+  animation: tile-flash 350ms ease-out forwards;
+}
+@keyframes tile-flash {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
