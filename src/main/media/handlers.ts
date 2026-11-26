@@ -67,14 +67,15 @@ export function createMediaHandlers(
               } catch (e) {
                 inFlight.delete(dir);
                 const error = e instanceof Error ? e.message : String(e);
-                ctx.send('media:progress', { path, proxy: { status: 'error', progress: 0, error } });
+                ctx.send('media:progress', { path, proxy: { status: 'error', progress: 0, error, errorKind: 'failed' } });
               }
             });
           }
           const angle: Angle = { id, media, proxy, offsetFrames: 0 };
           result.angles.push(angle);
         } catch (e) {
-          result.rejected.push({ path, reason: reason(e) });
+          // A refused file (absent, unreadable, wrong rate) needs another file: "Relocaliser".
+          result.rejected.push({ path, reason: reason(e), errorKind: 'missing' });
         }
       }
       return result;

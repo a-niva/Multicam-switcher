@@ -62,7 +62,7 @@ export interface MediaAddRequest {
  */
 export interface MediaAddResult {
   angles: Angle[];
-  rejected: { path: string; reason: string }[];
+  rejected: { path: string; reason: string; errorKind: 'missing' | 'failed' }[];
 }
 
 /** media:progress event: the full, current ProxyInfo of the clip at `path` (Angle.media.path). */

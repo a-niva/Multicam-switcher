@@ -11,11 +11,6 @@ import { registerVideo } from './engine';
 import { isPlayable } from './sync';
 import './player.css';
 
-/** Missing-file errors call for "Relocaliser", anything else for "Réessayer". */
-function isMissingFile(error: string | undefined): boolean {
-  return /introuvable|n'existe|absent|déplacé|ENOENT|not found/i.test(error ?? '');
-}
-
 function Tile({ id }: { id: AngleId }) {
   const angle = useStore((s) => s.project?.angles.find((a) => a.id === id));
   const active = useStore((s) => s.activeAngle === id);
@@ -35,7 +30,7 @@ function Tile({ id }: { id: AngleId }) {
   const { proxy } = angle;
   const src = proxy.status === 'ready' && proxy.videoPath ? toMediaUrl(proxy.videoPath) : null;
   const error = proxy.status === 'error' ? (proxy.error ?? 'Proxy impossible à créer.') : src ? videoError : null;
-  const relocate = proxy.status === 'error' && isMissingFile(proxy.error);
+  const relocate = proxy.status === 'error' && proxy.errorKind === 'missing';
 
   const act = (e: MouseEvent) => {
     e.stopPropagation();

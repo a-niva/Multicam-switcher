@@ -12,6 +12,9 @@ export interface MediaInfo {
 export interface ProxyInfo {
   status: 'pending' | 'running' | 'ready' | 'error'; progress: number;
   videoPath?: string; syncPcmPath?: string; peaksPath?: string; error?: string;
+  /** With status 'error': 'missing' = the source file is absent or unusable (action "Relocaliser"),
+   *  'failed' = building the proxy failed (action "Réessayer"). Set by src/main/media. */
+  errorKind?: 'missing' | 'failed';
 }
 export interface Angle {
   id: AngleId; media: MediaInfo; proxy: ProxyInfo;

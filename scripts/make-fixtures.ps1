@@ -86,6 +86,13 @@ $expected = [ordered]@{
   clapTimelineFrames = $clapFrames
   angles         = $clips
 }
-$json = $expected | ConvertTo-Json -Depth 5
-[IO.File]::WriteAllText((Join-Path $root 'fixtures\expected.json'), $json + "`n", (New-Object Text.UTF8Encoding $false))
-Write-Host "fixtures/expected.json written"
+# LF only, and rewritten only when the content changes, so git stays clean.
+$json = (($expected | ConvertTo-Json -Depth 5) -replace "`r`n", "`n") + "`n"
+$expectedPath = Join-Path $root 'fixtures\expected.json'
+$current = if (Test-Path $expectedPath) { [IO.File]::ReadAllText($expectedPath) -replace "`r`n", "`n" } else { $null }
+if ($current -ne $json) {
+  [IO.File]::WriteAllText($expectedPath, $json, (New-Object Text.UTF8Encoding $false))
+  Write-Host "fixtures/expected.json written"
+} else {
+  Write-Host "fixtures/expected.json unchanged"
+}

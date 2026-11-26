@@ -156,7 +156,12 @@ function mergeAddResult(project: Project, res: MediaAddResult, paths: Map<AngleI
     const rej = res.rejected.find((r) => r.path === paths.get(a.id));
     return {
       ...a,
-      proxy: { status: 'error' as const, progress: 0, error: rej?.reason ?? 'Fichier illisible.' }
+      proxy: {
+        status: 'error' as const,
+        progress: 0,
+        error: rej?.reason ?? 'Fichier illisible.',
+        errorKind: rej?.errorKind ?? 'failed'
+      }
     };
   });
   return { ...project, angles };
@@ -198,7 +203,7 @@ export const useStore = create<Store>()((set, get) => {
     try {
       res = await api().media.add({ items, fps: p0.fps });
     } catch (e) {
-      res = { angles: [], rejected: items.map((i) => ({ path: i.path, reason: errorText(e) })) };
+      res = { angles: [], rejected: items.map((i) => ({ path: i.path, reason: errorText(e), errorKind: 'failed' as const })) };
     }
     const p = get().project;
     if (!p) return;

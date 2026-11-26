@@ -1,6 +1,9 @@
-// Main process entry. Frozen after W0: domains fill their own handlers.ts, never this file.
+// Main process entry. Domains fill their own handlers.ts.
+//
+// MULTICAM_DATA_DIR (optional, for tests): when set, projects, jobs and the media cache all go
+// under that folder instead of %APPDATA% / %LOCALAPPDATA%.
 
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import type { InvokeHandlers, MainContext } from '../shared/ipc';
 import { createMediaHandlers } from './media/handlers';
@@ -13,10 +16,14 @@ const APP_DIR = 'MulticamSwitcher';
 let mainWindow: BrowserWindow | null = null;
 
 registerMediaScheme();
+// Without this, Chromium stops requestAnimationFrame (clock, playback) when the window is covered.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 function createContext(): MainContext {
-  const appData = join(app.getPath('appData'), APP_DIR);
+  const dataDir = process.env.MULTICAM_DATA_DIR;
+  const appData = dataDir ? resolve(dataDir) : join(app.getPath('appData'), APP_DIR);
   const localAppData = process.env.LOCALAPPDATA ?? join(app.getPath('home'), 'AppData', 'Local');
+  const cache = dataDir ? join(appData, 'cache') : join(localAppData, APP_DIR, 'cache');
   return {
     send: (channel, payload) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
@@ -25,7 +32,7 @@ function createContext(): MainContext {
       appData,
       projects: join(appData, 'projects'),
       jobs: join(appData, 'jobs'),
-      cache: join(localAppData, APP_DIR, 'cache')
+      cache
     }
   };
 }
