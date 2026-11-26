@@ -1,0 +1,26 @@
+{
+  "name": "spike_example",
+  "fps": { "num": 25, "den": 1 },
+  "durationFrames": 299,
+  "sources": [
+    { "angle": 1, "path": "media/cam1.mov", "durationFrames": 250, "startTimecode": "10:00:00:00" },
+    { "angle": 2, "path": "media/cam2.mov", "durationFrames": 250, "startTimecode": "10:00:02:12" },
+    { "angle": 3, "path": "media/cam3.mov", "durationFrames": 250, "startTimecode": "00:00:00:00" }
+  ],
+  "tracks": [
+    { "kind": "video", "index": 1, "name": "Cam 1", "items": [ { "angle": 1, "srcIn": 0, "srcOut": 250, "recIn": 12 } ] },
+    { "kind": "video", "index": 2, "name": "Cam 2", "items": [ { "angle": 2, "srcIn": 0, "srcOut": 250, "recIn": 49 } ] },
+    { "kind": "video", "index": 3, "name": "Cam 3", "items": [ { "angle": 3, "srcIn": 0, "srcOut": 250, "recIn": 0 } ] },
+    { "kind": "video", "index": 4, "name": "Cam 4", "items": [] },
+    { "kind": "video", "index": 5, "name": "MONTAGE", "items": [
+        { "angle": 3, "srcIn": 0,   "srcOut": 60,  "recIn": 0 },
+        { "angle": 1, "srcIn": 48,  "srcOut": 128, "recIn": 60 },
+        { "angle": 2, "srcIn": 91,  "srcOut": 151, "recIn": 140 },
+        { "angle": 1, "srcIn": 188, "srcOut": 250, "recIn": 200 }
+    ] },
+    { "kind": "audio", "index": 1, "name": "A1", "items": [ { "angle": 1, "srcIn": 0, "srcOut": 250, "recIn": 12 } ] },
+    { "kind": "audio", "index": 2, "name": "A2", "items": [ { "angle": 2, "srcIn": 0, "srcOut": 250, "recIn": 49 } ] },
+    { "kind": "audio", "index": 3, "name": "A3", "items": [ { "angle": 3, "srcIn": 0, "srcOut": 250, "recIn": 0 } ] },
+    { "kind": "audio", "index": 4, "name": "A4", "items": [] }
+  ]
+}

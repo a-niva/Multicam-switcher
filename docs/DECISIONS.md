@@ -1,0 +1,99 @@
+# Décisions de la phase 0 (spikes)
+
+Phase 0 exécutée le 2026-11-26 sur la machine cible, avec DaVinci Resolve **Studio** 20.0.0.49. Les scripts sont dans `spikes/`. Les médias et sorties (`spikes/media/`, `spikes/out/`) ne sont pas versionnés : on les régénère avec `py -3.13 spikes/make_media.py`.
+
+## Q1 / S2 : RAW et BRAW
+
+- **Q1 est réglée par l'utilisateur** : Sony A7 III et Canon EOS RP, tous deux en H.264, donc sans RAW. **Le lot F est abandonné** et S2 est sans objet.
+- État relevé pour mémoire : MSVC est présent (`vswhere` liste « Visual Studio Build Tools 2022 » et « Visual Studio Community 2022 », sans `cl` dans le PATH). Les headers du SDK BRAW (`BlackmagicRawAPI.h`) sont absents de `C:\Program Files`.
+
+## Q2 : édition de Resolve
+
+C'est **DaVinci Resolve Studio 20.0.0.49**, ce que confirment trois sources :
+- `resolve.GetProductName()` renvoie `DaVinci Resolve Studio` et `GetVersionString()` renvoie `20.0.0.49` ;
+- le log `davinci_resolve.log` contient `Running DaVinci Resolve Studio v20.0.0.0049` ;
+- une licence studio est présente dans `C:\ProgramData\...\Support\License\blackmagic.lic`.
+
+## S1 : mode de lancement retenu, le scripting externe
+
+- La préférence « External scripting using » vaut déjà **Local** (`System.Scripting.Mode = 1` dans `config.dat`). L'utilisateur n'a rien à changer.
+- **Il faut Python 3.13.** Avec Python 3.11.9 (le `python` par défaut) et 3.12.10, l'import de `fusionscript.dll` plante (access violation, code -1073741819) dans `module_from_spec`, quelles que soient les variantes essayées (`add_dll_directory`, `chdir`). Avec Python 3.13.2 (`py -3.13`), `scriptapp("Resolve")` renvoie un objet. Preuve : `spikes/probe_import.py`.
+- Lancement : Resolve doit tourner (on le démarre avec `Start-Process Resolve.exe` s'il est absent). On exécute ensuite `py -3.13 Multicam_Import.py ...`. `spikes/resolve_env.py` positionne lui-même `RESOLVE_SCRIPT_API`, `RESOLVE_SCRIPT_LIB` et `sys.path`, puis réessaie `scriptapp` pendant 90 s au plus, le temps que Resolve démarre.
+- Le mode menu (`%APPDATA%\...\Fusion\Scripts\Utility\`) n'est pas nécessaire. Il reste une voie de secours, non testée ici.
+
+## S5 : règles `TimelinePlan` → `MediaPool.AppendToTimeline`
+
+Mesures faites sur des clips de 250 images à 25 fps, avec des timecodes source de 10:00:00:00, 10:00:02:12 et 00:00:00:00.
+
+```
+T0          = timeline.GetStartFrame()   # 90000 = 01:00:00:00 à 25 fps (à lire, ne pas le supposer)
+startFrame  = srcIn                      # image 0-based dans le clip, PAS le TC source
+endFrame    = srcOut                     # EXCLUSIF : durée = endFrame - startFrame (entiers ou flottants)
+recordFrame = T0 + recIn                 # ABSOLU : il inclut le TC de départ de la timeline
+trackIndex  = track.index                # 1-based, dans le type de piste choisi par mediaType
+mediaType   = 1 (vidéo seule) pour Vn, 2 (audio seul) pour An
+```
+
+Relecture et vérification de chaque item : `GetStart() == T0 + recIn`, `GetDuration() == srcOut - srcIn`, `GetEnd() == GetStart() + GetDuration()` (GetEnd est exclusif), `GetLeftOffset() == srcIn` et `GetMediaPoolItem().GetName()` correct. Ne pas se fier à `GetSourceEndFrame()`, qui est incohérent : selon les items, il vaut srcOut-1 ou srcOut.
+
+Faits établis :
+- **recordFrame est absolu.** Avec `recordFrame=25`, l'item est placé à l'image 25, c'est-à-dire avant le début de la timeline (90000), et sans erreur. Si on omet recordFrame, l'item est ajouté en fin de piste. Avec une timeline réglée sur `SetStartTimecode("00:00:00:00")`, on a T0 = 0 et la même formule reste valable.
+- **startFrame est relatif au clip.** Avec `startFrame=900000` (le TC 10:00:00:00 exprimé en images), l'item est accepté sans erreur, mais il est faux (LeftOffset 900000, RightOffset négatif). De même, `srcOut > durée du clip` est accepté sans erreur. **Il faut donc valider `0 ≤ srcIn < srcOut ≤ Frames` avant l'appel.**
+- **Chevauchement** sur une piste déjà occupée : l'API renvoie un objet invalide (toutes ses méthodes renvoient None) et rien n'est placé. Le plan ne doit donc contenir aucun chevauchement.
+- **V5 en plusieurs segments** : on passe plusieurs clipInfos dans un même appel, et on peut réutiliser le même mediaPoolItem. L'ordre de la liste n'a pas d'importance, chaque clipInfo est placé à son recordFrame.
+- **mediaType omis** : la vidéo va sur V[trackIndex] et l'audio sur A[trackIndex], mais l'appel ne renvoie qu'un seul item. On passe donc toujours mediaType de façon explicite.
+- **Pistes** : une timeline vide démarre avec V1 et A1 (A1 en stéréo). On complète avec `AddTrack("video")` et `AddTrack("audio", "stereo")` jusqu'à obtenir V1–V5 et A1–A4, puis on les nomme avec `SetTrackName`. Un clip stéréo placé sur une piste mono est accepté.
+- **Projet** : on appelle `SetSetting("timelineFrameRate", "25")` avant tout import (pour 23,976 fps, la valeur est `"23.976"`). `CreateProject(nom)` renvoie None si le nom existe déjà, ce qui évite tout écrasement. `ExportProject(nom, chemin.drp)` renvoie True et produit un fichier d'environ 34 Ko. `CloseProject`, puis `DeleteProject`, renvoient True.
+
+**Exemple numérique vérifié** (`spikes/example_plan.json`, sortie de `py -3.13 spikes/resolve_plan_build.py spikes/example_plan.json --prefix P0_Spike --drp spikes/out/spike_example.drp --delete`, après un redémarrage propre de Resolve) :
+
+```
+project P0_Spike_spike_example_20261126_114229  timeline 'spike_example' start 01:00:00:00 (frame 90000)
+V1 OK  rec=12 dur=250 srcIn=0 clip=cam1.mov        <- {srcIn 0, srcOut 250, recIn 12}  => startFrame 0, endFrame 250, recordFrame 90012
+V2 OK  rec=49 dur=250 srcIn=0 clip=cam2.mov
+V3 OK  rec=0 dur=250 srcIn=0 clip=cam3.mov
+V5 OK  rec=0 dur=60 srcIn=0 clip=cam3.mov
+V5 OK  rec=60 dur=80 srcIn=48 clip=cam1.mov        <- {srcIn 48, srcOut 128, recIn 60} => startFrame 48, endFrame 128, recordFrame 90060
+V5 OK  rec=140 dur=60 srcIn=91 clip=cam2.mov
+V5 OK  rec=200 dur=62 srcIn=188 clip=cam1.mov
+A1 OK  rec=12 dur=250 srcIn=0 clip=cam1.mov        <- même clipInfo que V1 avec mediaType 2, trackIndex 1
+A2 OK  rec=49 dur=250 srcIn=0 clip=cam2.mov
+A3 OK  rec=0 dur=250 srcIn=0 clip=cam3.mov
+VERIFY: PASS
+ExportProject -> True ...\spikes\out\spike_example.drp 33974
+CloseProject -> True  DeleteProject -> True
+```
+
+`spikes/resolve_plan_build.py` est le script de référence pour le lot E. Il contient `validate()`, `build()`, `verify()` et l'export `.drp`.
+
+## ⚠ Instabilités observées (important pour le lot E)
+
+1. **Crash de Resolve (2026-11-26 11:38:18, dump `Resolve.exe.27632.dmp`).** Voici la séquence relevée dans `ResolveDebug.txt` :
+   - un premier `ImportTimelineFromFile` d'un `.otio` dont le `target_url` est en `file:///` a été refusé (« Operation canceled ») ;
+   - l'appel suivant, `ImportTimelineFromFile("...S4_tc_Clip1_path_imp.otio", {"timelineName": "S4_tc_Clip1_path_imp", "importSourceClips": True})`, portait un nom de timeline **déjà présent dans le projet** (créé par une exécution précédente du même script). Resolve affiche alors « Printing Stack Info » ;
+   - l'appel `ImportTimelineFromFile` suivant a provoqué le message « Trying to create transaction 'Import Timeline' which is still open! », puis le crash.
+
+   Tout cela s'est produit 55 s après le démarrage de Resolve, juste après un `LoadProject` du projet de spike. Règles qui en découlent : **ne jamais réutiliser un nom de timeline**, n'enchaîner aucun import après un import refusé (on s'arrête et on signale), et utiliser un seul import par exécution. Cet appel n'a pas été rejoué. `spike_s4_otio.py` utilise désormais des noms uniques et saute les variantes connues pour être refusées.
+2. **L'audio passe sur une piste vidéo (non reproduit).** Après une longue session (plusieurs imports OTIO, dont des imports refusés), les clipInfos `mediaType: 2` étaient placés sur **V[trackIndex]** au lieu de A[trackIndex]. `GetTrackTypeAndIndex()` renvoyait `['video', n]`, et ce comportement persistait dans des projets neufs. Il disparaît après un redémarrage de Resolve (`resolve.Quit()` puis relance) et ne s'est pas reproduit en rejouant le même enchaînement. **Le lot E doit donc vérifier `GetTrackTypeAndIndex()` et faire la relecture complète.** En cas d'écart, il faut signaler l'échec et demander de redémarrer Resolve, sans corriger en silence.
+3. Pendant la session, `resolve.OpenPage(...)` n'a eu aucun effet (la page restait `edit`). Le lot E ne doit pas en dépendre.
+
+## S4 : verdict OTIO
+
+**L'OTIO est fiable, à trois conditions**, vérifiées avec `spikes/spike_s4_otio.py` sur 2 angles, un offset de 37 et 3 segments sur V3, plus A1 :
+- `target_url` doit être un **chemin Windows simple** (`C:\...\cam1.mov`). Un `file:///C:/...` est refusé (`ImportTimelineFromFile` renvoie None) ;
+- `source_range.start_time` doit valoir **TC source en images + srcIn** (par exemple 900000 + srcIn pour 10:00:00:00 à 25 fps), et `available_range.start_time` doit valoir TC source en images. La variante relative (srcIn seul) est refusée ;
+- l'import se fait avec `importSourceClips: True` (le défaut). Avec `False` et `sourceClipsFolders`, les placements sont corrects mais les items ne sont pas liés au média (`GetMediaPoolItem()` renvoie None).
+
+`Clip.1` (`media_reference`) et `Clip.2` (`media_references.DEFAULT_MEDIA`, le format exporté par Resolve) fonctionnent tous les deux. Les décalages se font avec des `Gap.1`, et `global_start_time` vaut 90000 à 25 fps, ce qui donne une timeline à 01:00:00:00. Résultat : V1 `[cam1, 0, 250, 0]`, V2 `[cam2, 37, 250, 0]`, V3 `[cam1, 0, 80, 0] [cam2, 80, 80, 43] [cam1, 160, 90, 160]` et A1 conformes (MATCH: True). L'export OTIO par Resolve (`timeline.Export(path, resolve.EXPORT_OTIO)`), puis le réimport, reproduisent aussi les placements.
+
+**Décision** : on garde l'OTIO comme fichier de secours (import manuel par *File > Import > Timeline*). Le lot B (`toOtio`) doit appliquer ces trois règles et inclure le TC de départ des sources. Le script du lot E, lui, passe par `AppendToTimeline` et n'importe pas l'OTIO, ce qui évite l'instabilité 1.
+
+## Nettoyage
+
+Tous les projets `P0_Spike_*` ont été supprimés (`spikes/cleanup.py` : 5 projets supprimés, liste restante vide). Aucun autre projet n'a été touché. Resolve n'était pas lancé au début de la phase 0. Je l'ai démarré, redémarré une fois volontairement, puis il a planté une fois et je l'ai relancé. **Il est resté ouvert sur « Untitled Project »**, et l'utilisateur peut le fermer.
+
+## Points ouverts pour l'utilisateur ou les lots suivants
+
+- Installer et figer Python 3.13 comme interpréteur du pont Resolve (lot E : appeler `py -3.13`, pas `python`).
+- Le lot E doit vérifier avec les vrais fichiers de l'A7 III et de l'EOS RP : l'audio (nombre de canaux et type de piste à créer, stéréo ou autre), l'éventuelle cadence 23,976 ou 29,97 (valeur de `timelineFrameRate` et TC non-drop dans l'OTIO), et le fait que `Frames` côté Resolve correspond bien à `durationFrames` côté ffprobe.
+- L'instabilité 2 (audio placé en vidéo) n'est pas expliquée. Il faut la surveiller avec la relecture.
