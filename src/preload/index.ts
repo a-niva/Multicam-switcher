@@ -29,6 +29,8 @@ const api: Api = {
     add: invoke('media:add'),
     readPeaks: invoke('media:readPeaks'),
     readSyncPcm: invoke('media:readSyncPcm'),
+    getPrepMode: invoke('media:getPrepMode'),
+    setPrepMode: invoke('media:setPrepMode'),
     onProgress: on('media:progress')
   },
   project: {

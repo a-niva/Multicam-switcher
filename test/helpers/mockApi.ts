@@ -73,6 +73,8 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         const pcm = opts.syncPcm?.[path] ?? new Int16Array(0);
         return pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength) as ArrayBuffer;
       }),
+      getPrepMode: vi.fn(async () => 'fast' as const),
+      setPrepMode: vi.fn(async () => undefined),
       onProgress: (cb) => {
         mediaSubs.add(cb);
         return () => mediaSubs.delete(cb);

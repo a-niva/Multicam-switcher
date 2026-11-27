@@ -92,6 +92,9 @@ export interface ExportResult {
   needsResolve?: boolean;
 }
 
+/** How clips are prepared: 'fast' = GPU and CPU together (~1.7x), 'quiet' = GPU only, CPU left free. */
+export type PrepMode = 'fast' | 'quiet';
+
 export interface ResolvePathResult {
   ok: boolean;
   message: string;
@@ -116,6 +119,9 @@ export interface InvokeChannels {
   'media:readPeaks': (peaksPath: string) => ArrayBuffer;
   /** Contents of a sync.pcm (see SYNC_SAMPLE_RATE). */
   'media:readSyncPcm': (syncPcmPath: string) => ArrayBuffer;
+  /** Preparation mode (saved between sessions); a change applies to the next clips prepared. */
+  'media:getPrepMode': () => PrepMode;
+  'media:setPrepMode': (mode: PrepMode) => void;
 
   /** Write %APPDATA%\MulticamSwitcher\projects\<name>.mcam.json (atomic). */
   'project:save': (project: Project) => void;
@@ -182,6 +188,8 @@ export interface Api {
     add: Invoke<'media:add'>;
     readPeaks: Invoke<'media:readPeaks'>;
     readSyncPcm: Invoke<'media:readSyncPcm'>;
+    getPrepMode: Invoke<'media:getPrepMode'>;
+    setPrepMode: Invoke<'media:setPrepMode'>;
     onProgress(cb: (p: MediaProgress) => void): Unsubscribe;
   };
   project: {

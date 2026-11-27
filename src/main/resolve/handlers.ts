@@ -4,7 +4,8 @@
 // Python 3.13 only) and relays its JSON-lines progress as 'export:progress'.
 
 import { spawn as nodeSpawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readSettings, updateSettings } from '../settings';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -30,19 +31,6 @@ export function findResolveDir(saved?: string | null): string | null {
   return null;
 }
 
-interface Settings {
-  resolveDir?: string;
-}
-function settingsPath(ctx: MainContext): string {
-  return join(ctx.paths.appData, 'settings.json');
-}
-function readSettings(ctx: MainContext): Settings {
-  try {
-    return JSON.parse(readFileSync(settingsPath(ctx), 'utf8')) as Settings;
-  } catch {
-    return {};
-  }
-}
 const TIMEOUT_MS = 10 * 60 * 1000;
 const ACCESS_VIOLATION = [-1073741819, 3221225477];
 
@@ -226,8 +214,7 @@ export function createResolveHandlers(
       if (!isResolveDir(dir)) {
         return { ok: false, message: "Ce dossier ne contient pas DaVinci Resolve : choisissez le fichier Resolve.exe de son dossier d'installation." };
       }
-      await mkdir(ctx.paths.appData, { recursive: true });
-      await writeFile(settingsPath(ctx), JSON.stringify({ ...readSettings(ctx), resolveDir: dir }, null, 2), 'utf8');
+      updateSettings(ctx.paths.appData, { resolveDir: dir });
       return { ok: true, message: 'DaVinci Resolve trouvé.' };
     },
 
@@ -251,7 +238,7 @@ export function createResolveHandlers(
         // toOtio may still be a stub: the Resolve script does not need the OTIO.
       }
 
-      const resolveDir = deps.resolveDir !== undefined ? deps.resolveDir : findResolveDir(readSettings(ctx).resolveDir);
+      const resolveDir = deps.resolveDir !== undefined ? deps.resolveDir : findResolveDir(readSettings(ctx.paths.appData).resolveDir);
       if (!resolveDir) {
         send('Resolve introuvable', 1);
         return {

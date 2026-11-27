@@ -41,6 +41,35 @@ function ExportStatus() {
   return null;
 }
 
+/** Shown only while clips are being prepared: switch between fast (GPU + CPU) and quiet (GPU only). */
+function PrepSwitch() {
+  const preparing = useStore(
+    (s) => s.project?.angles.some((a) => a.clips.some((c) => c.proxy.status === 'pending' || c.proxy.status === 'running')) ?? false
+  );
+  const mode = useStore((s) => s.prepMode);
+  const setPrepMode = useStore((s) => s.setPrepMode);
+  if (!preparing) return null;
+  return (
+    <span className="prep" title="S'applique aux clips suivants">
+      <span className="dim">Préparation</span>
+      <button
+        className={`seg${mode === 'fast' ? ' on' : ''}`}
+        onClick={() => void setPrepMode('fast')}
+        title="La carte graphique et le processeur travaillent ensemble : environ 1,7 fois plus rapide."
+      >
+        Rapide
+      </button>
+      <button
+        className={`seg${mode === 'quiet' ? ' on' : ''}`}
+        onClick={() => void setPrepMode('quiet')}
+        title="Seule la carte graphique travaille : l'ordinateur reste fluide, mais c'est plus lent."
+      >
+        Discrète
+      </button>
+    </span>
+  );
+}
+
 export function Header() {
   const name = useStore((s) => s.project?.name ?? '');
   const saveState = useStore((s) => s.saveState);
@@ -58,6 +87,7 @@ export function Header() {
         {message}
       </span>
       <span className="export">
+        <PrepSwitch />
         <ExportStatus />
         <button disabled={exporting} onClick={() => void exportToResolve()}>
           Exporter vers Resolve

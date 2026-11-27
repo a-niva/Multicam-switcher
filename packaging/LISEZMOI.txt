@@ -82,6 +82,9 @@ pointe vers elles. Ne pas les renommer ou les déplacer après l'export.
 
 BON À SAVOIR
 ------------
+- Pendant la préparation des vidéos, l'en-tête propose « Rapide » (carte graphique et
+  processeur ensemble, le plus rapide) ou « Discrète » (carte graphique seule : l'ordinateur
+  reste fluide). Le choix s'applique aux clips suivants et reste mémorisé.
 - Les copies légères des vidéos sont stockées dans %LOCALAPPDATA%\MulticamSwitcher\cache
   (environ 1 à 2 Go par heure de vidéo et par caméra). On peut vider ce dossier sans risque quand le
   montage est terminé.

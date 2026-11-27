@@ -178,3 +178,24 @@ kbd {
   border-radius: var(--radius);
   color: var(--text-dim);
 }
+
+/* Preparation mode switch (header, only while clips are being prepared). */
+.prep {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: var(--space-3);
+}
+.prep .dim {
+  margin-right: var(--space-1);
+}
+.prep .seg {
+  padding: 1px var(--space-2);
+  background: none;
+  color: var(--text-dim);
+}
+.prep .seg.on {
+  color: var(--text);
+  background: var(--surface-2);
+  border-color: var(--text-dim);
+}

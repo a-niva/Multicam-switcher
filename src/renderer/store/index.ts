@@ -9,7 +9,7 @@
 // Model: an angle (camera) holds several clips, each with its own offset (shared/types.ts).
 
 import { create } from 'zustand';
-import type { ExportProgress, MediaAddResult, MediaProgress, MediaScanResult } from '../../shared/ipc';
+import type { ExportProgress, MediaAddResult, MediaProgress, MediaScanResult, PrepMode } from '../../shared/ipc';
 import { SYNC_SAMPLE_RATE } from '../../shared/ipc';
 import type { Angle, AngleId, Clip, Project, ProxyInfo } from '../../shared/types';
 import { ANGLE_IDS } from '../../shared/types';
@@ -60,6 +60,8 @@ export interface StoreState {
   syncing: boolean;
   /** True while dropped files are being read (scan + probe). */
   importing: boolean;
+  /** 'fast' (GPU + CPU) or 'quiet' (GPU only): how the next clips are prepared. */
+  prepMode: PrepMode;
   /** One inline sentence for the user (refused file, sync failure...), or null. No toasts. */
   message: string | null;
   /** Last refused angle key (out of range): the tile blinks when `nonce` changes. */
@@ -132,6 +134,8 @@ export interface StoreActions {
   locateResolve(): Promise<void>;
   openExportFolder(): Promise<void>;
   clearMessage(): void;
+  /** Switch the preparation mode; applies to the clips not started yet. */
+  setPrepMode(mode: PrepMode): Promise<void>;
 }
 
 export type Store = StoreState & StoreActions;
@@ -149,6 +153,7 @@ const initialState: StoreState = {
   saveState: 'idle',
   syncing: false,
   importing: false,
+  prepMode: 'fast',
   message: null,
   flash: null,
   exportState: { status: 'idle' }
@@ -664,6 +669,16 @@ export const useStore = create<Store>()((set, get) => {
 
     clearMessage() {
       if (get().message !== null) set({ message: null });
+    },
+
+    async setPrepMode(mode) {
+      if (mode === get().prepMode) return;
+      set({ prepMode: mode });
+      try {
+        await api().media.setPrepMode(mode);
+      } catch (e) {
+        set({ message: `Changement de mode impossible : ${errorText(e)}` });
+      }
     }
   };
 });
@@ -684,6 +699,7 @@ export interface InitOptions {
  */
 export function initStore(opts: InitOptions = {}): () => void {
   const delay = opts.saveDelayMs ?? 600;
+  void api().media.getPrepMode().then((prepMode) => useStore.setState({ prepMode }), () => undefined);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> = Promise.resolve();
 

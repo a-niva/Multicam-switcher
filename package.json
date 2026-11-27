@@ -1,6 +1,6 @@
 {
   "name": "multicam-switcher",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Multicam switcher: sync up to 4 angles, cut live, export to DaVinci Resolve",
   "license": "MIT",

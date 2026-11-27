@@ -2,10 +2,11 @@
 
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
-import { VIDEO_EXTENSIONS, type InvokeHandlers, type MainContext, type MediaAddResult, type MediaScanResult } from '../../shared/ipc';
+import { VIDEO_EXTENSIONS, type InvokeHandlers, type PrepMode, type MainContext, type MediaAddResult, type MediaScanResult } from '../../shared/ipc';
 import { rationalEquals } from '../../shared/time';
 import type { Clip, ProxyInfo, Rational } from '../../shared/types';
-import { buildCache, cacheDirFor, createQueue, readCache, readyProxy } from './pipeline';
+import { buildCache, cacheDirFor, createQueue, decodeModeFor, readCache, readyProxy } from './pipeline';
+import { readSettings, updateSettings } from '../settings';
 import { formatFps, MediaError, probeFile, type ProbeResult } from './probe';
 
 const PARALLEL_JOBS = 2;
@@ -40,8 +41,10 @@ function reason(e: unknown): string {
 
 export function createMediaHandlers(
   ctx: MainContext
-): InvokeHandlers<'media:scan' | 'media:add' | 'media:readPeaks' | 'media:readSyncPcm'> {
+): InvokeHandlers<'media:scan' | 'media:add' | 'media:readPeaks' | 'media:readSyncPcm' | 'media:getPrepMode' | 'media:setPrepMode'> {
   const enqueue = createQueue(PARALLEL_JOBS);
+  /** 'fast' (GPU + CPU) by default; read once, changed live by media:setPrepMode for the next clips. */
+  let prepMode: PrepMode = readSettings(ctx.paths.appData).prepMode ?? 'fast';
   /** Current ProxyInfo of jobs not finished yet, by cache folder (dedupes re-adds of the same file). */
   const inFlight = new Map<string, ProxyInfo>();
   /** ffprobe results by cache folder (path + size + mtime): media:scan then media:add probe once. */
@@ -123,13 +126,13 @@ export function createMediaHandlers(
           } else {
             proxy = { status: 'pending', progress: 0 };
             inFlight.set(dir, proxy);
-            enqueue(async () => {
+            enqueue(async (slot) => {
               const send = (p: ProxyInfo) => {
                 inFlight.set(dir, p);
                 ctx.send('media:progress', { path, proxy: p });
               };
               try {
-                const ready = await buildCache(probe, dir, send);
+                const ready = await buildCache(probe, dir, send, decodeModeFor(prepMode, slot));
                 inFlight.delete(dir);
                 ctx.send('media:progress', { path, proxy: ready });
               } catch (e) {
@@ -150,6 +153,11 @@ export function createMediaHandlers(
     },
 
     'media:readPeaks': (peaksPath) => readCacheFile(peaksPath),
-    'media:readSyncPcm': (syncPcmPath) => readCacheFile(syncPcmPath)
+    'media:readSyncPcm': (syncPcmPath) => readCacheFile(syncPcmPath),
+    'media:getPrepMode': () => prepMode,
+    'media:setPrepMode': (mode) => {
+      prepMode = mode;
+      updateSettings(ctx.paths.appData, { prepMode: mode });
+    }
   };
 }
