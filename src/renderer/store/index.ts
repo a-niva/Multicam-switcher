@@ -14,13 +14,12 @@ import { SYNC_SAMPLE_RATE } from '../../shared/ipc';
 import type { Angle, AngleId, Clip, Project, ProxyInfo } from '../../shared/types';
 import { ANGLE_IDS } from '../../shared/types';
 import * as edit from '../../shared/edit/cuts';
-import { applyAngleSync, chainClips, clampClipOffset, resolveOverlaps, type ClipSync } from '../../shared/edit/clips';
+import { applyAngleSync, chainClips, clampClipOffset, markManual, resolveOverlaps, shiftSync, type ClipSync } from '../../shared/edit/clips';
 import { allClips, clipAt, clipEnd, findClip, newClipId, sortClips } from '../../shared/project';
 import { baseName, planImport, refusedMessage } from '../../shared/media/group';
-import { lagToFrames, normalizeOffsets } from '../../shared/sync/correlate';
-import { pickReference, resolveSync, strongClips, weakClips, type PairResult } from '../../shared/sync/smart';
+import { normalizeOffsets } from '../../shared/sync/correlate';
 import { buildTimelinePlan } from '../../shared/export/plan';
-import { computeSync } from '../workers/syncClient';
+import { getSyncEngine, resetSyncEngine, type SyncEngine } from '../workers/syncClient';
 import { applySnapshot, pushPast, takeSnapshot, type Snapshot } from './history';
 
 export type { Snapshot } from './history';
@@ -58,6 +57,14 @@ export interface StoreState {
   saveState: SaveState;
   /** True while runAutoSync() is computing. */
   syncing: boolean;
+  /** Progress 0..1 of the running sync, null when idle. */
+  syncProgress: number | null;
+  /**
+   * Sound concordance of each clip (by id) with the other cameras at the current positions:
+   * one value per CONCORDANCE_WINDOW_S window, 0..1, or null (no other camera films it, silence).
+   * Computed by the sync worker after a sync and after clips move; not saved in the project.
+   */
+  concordance: Record<string, (number | null)[]>;
   /** True while dropped files are being read (scan + probe). */
   importing: boolean;
   /** 'fast' (GPU + CPU) or 'quiet' (GPU only): how the next clips are prepared. */
@@ -100,8 +107,13 @@ export interface StoreActions {
   removeClip(clipId: string): void;
   lockSync(): void;
   unlockSync(): void;
-  /** Cross-correlate every clip against the reference clip (longest audio), with relays, and set normalized offsets. */
+  /**
+   * Place every clip by sound (each clip against all the clips of the other cameras), helped by
+   * the shooting times (shared/sync/solve.ts), in the sync worker; then normalize the offsets.
+   */
   runAutoSync(): Promise<void>;
+  /** Recompute the concordance of the clips whose surroundings changed (in the sync worker). */
+  refreshConcordance(): Promise<void>;
 
   /** Key 1-4 / tile click: live cut at the playhead (the selection never changes this). */
   pressAngle(angle: AngleId): void;
@@ -152,6 +164,8 @@ const initialState: StoreState = {
   future: [],
   saveState: 'idle',
   syncing: false,
+  syncProgress: null,
+  concordance: {},
   importing: false,
   prepMode: 'fast',
   message: null,
@@ -228,6 +242,46 @@ function errorText(e: unknown): string {
 function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many.replace('{n}', String(n));
 }
+
+/** Clips whose sound can be used: audio, sync.pcm ready, not in error. */
+function soundClips(p: Project): Clip[] {
+  return allClips(p).filter((c) => c.media.hasAudio && c.proxy.syncPcmPath && c.proxy.status !== 'error');
+}
+
+/** Sends to the engine the sync.pcm it does not hold yet (or holds for another file). */
+async function loadPcms(engine: SyncEngine, clips: Clip[]): Promise<void> {
+  await Promise.all(
+    clips
+      .filter((c) => engine.loadedKey(c.id) !== c.proxy.syncPcmPath)
+      .map(async (c) => {
+        const path = c.proxy.syncPcmPath!;
+        const buf = await api().media.readSyncPcm(path);
+        engine.load(c.id, path, new Int16Array(buf, 0, Math.floor(buf.byteLength / 2)));
+      })
+  );
+}
+
+/**
+ * What the concordance of each clip depends on: its file and the places of the clips of the
+ * other cameras overlapping it, relative to it. Same signature = nothing to recompute.
+ */
+function concordanceSignatures(p: Project): Map<string, string> {
+  const items = p.angles.flatMap((a) => a.clips.filter((c) => c.media.hasAudio && c.proxy.syncPcmPath).map((c) => ({ a: a.id, c })));
+  const out = new Map<string, string>();
+  for (const { a, c } of items) {
+    const parts = items
+      .filter((o) => o.a !== a && o.c.offsetFrames < clipEnd(c) && clipEnd(o.c) > c.offsetFrames)
+      .map((o) => `${o.c.id}:${o.c.proxy.syncPcmPath}:${o.c.offsetFrames - c.offsetFrames}`)
+      .sort();
+    out.set(c.id, `${c.proxy.syncPcmPath}|${c.media.durationFrames}|${parts.join(',')}`);
+  }
+  return out;
+}
+
+/** Signature each stored concordance was computed for. */
+const concordanceKeys = new Map<string, string>();
+let concordanceBusy = false;
+let concordanceAgain = false;
 
 export const useStore = create<Store>()((set, get) => {
   /** Commit a new project with an undo snapshot of the previous one. */
@@ -395,8 +449,9 @@ export const useStore = create<Store>()((set, get) => {
       if (!f) return;
       const offset = clampClipOffset(f.angle, clipId, offsetFrames);
       if (offset === f.clip.offsetFrames) return;
+      // A clip moved by hand: its place is now the user's choice ("Manuel").
       const angles = p.angles.map((a) =>
-        a === f.angle ? { ...a, clips: a.clips.map((c) => (c.id === clipId ? { ...c, offsetFrames: offset } : c)) } : a
+        a === f.angle ? { ...a, clips: a.clips.map((c) => (c.id === clipId ? { ...markManual(c), offsetFrames: offset } : c)) } : a
       );
       commit({ ...p, angles }, {}, opts?.record ?? true);
     },
@@ -408,7 +463,7 @@ export const useStore = create<Store>()((set, get) => {
       if (!a || a.clips.length === 0) return;
       const d = Math.round(delta);
       const angles = p.angles.map((x) =>
-        x === a ? { ...x, clips: x.clips.map((c) => ({ ...c, offsetFrames: c.offsetFrames + d })) } : x
+        x === a ? { ...x, clips: x.clips.map((c) => ({ ...markManual(c), offsetFrames: c.offsetFrames + d })) } : x
       );
       commit({ ...p, angles });
     },
@@ -454,50 +509,46 @@ export const useStore = create<Store>()((set, get) => {
     async runAutoSync() {
       const p0 = get().project;
       if (!p0 || p0.syncLocked || get().syncing) return;
-      const candidates = allClips(p0).filter((c) => c.media.hasAudio && c.proxy.syncPcmPath);
+      const candidates = soundClips(p0);
       if (candidates.length < 2) return;
-      set({ syncing: true });
+      set({ syncing: true, syncProgress: 0 });
       try {
-        const read = async (c: Clip) => new Int16Array(await api().media.readSyncPcm(c.proxy.syncPcmPath!));
-        const pcms = new Map(await Promise.all(candidates.map(async (c) => [c.id, await read(c)] as const)));
-        const angleOf = new Map(p0.angles.flatMap((a) => a.clips.map((c) => [c.id, a.id] as const)));
-        // Reference = clip with the longest audio; then every other clip against it.
-        const refId = pickReference(candidates.map((c) => ({ id: c.id, samples: pcms.get(c.id)!.length })));
-        const ref = candidates.find((c) => c.id === refId) ?? candidates[0];
-        const others = candidates.filter((c) => c !== ref);
-        const direct: PairResult[] = (
-          await computeSync({ ref: pcms.get(ref.id)!, others: others.map((c) => ({ id: c.id, pcm: pcms.get(c.id)! })) })
-        ).map((r) => ({ ...r, against: ref.id }));
-        // Weak clips get another chance against each well-synced clip of another camera (chained
-        // lag), round after round while new clips become usable relays.
-        const relays: PairResult[] = [];
-        const usedRelays = new Set<string>();
-        let results = resolveSync(ref.id, direct, relays);
-        for (let round = 0; round < 3; round++) {
-          const weak = weakClips(results);
-          const fresh = strongClips(results).filter((id) => !usedRelays.has(id));
-          if (weak.length === 0 || fresh.length === 0) break;
-          for (const s of fresh) {
-            usedRelays.add(s);
-            const targets = weak.filter((id) => angleOf.get(id) !== angleOf.get(s));
-            if (targets.length === 0) continue;
-            const res = await computeSync({ ref: pcms.get(s)!, others: targets.map((id) => ({ id, pcm: pcms.get(id)! })) });
-            relays.push(...res.map((r) => ({ ...r, against: s })));
-          }
-          results = resolveSync(ref.id, direct, relays);
-        }
+        const engine = getSyncEngine();
+        await loadPcms(engine, candidates);
+        const withSound = new Set(candidates.map((c) => c.id));
+        const results = await engine.sync(
+          {
+            fps: p0.fps,
+            sampleRate: SYNC_SAMPLE_RATE,
+            clips: p0.angles.flatMap((a) =>
+              a.clips
+                // A clip without usable sound still takes part: it can be placed from its shooting time.
+                .filter((c) => withSound.has(c.id) || c.proxy.status !== 'error')
+                .map((c) => {
+                  const ms = c.media.createdAt ? Date.parse(c.media.createdAt) : NaN;
+                  return {
+                    id: c.id,
+                    angle: a.id,
+                    durationFrames: c.media.durationFrames,
+                    offsetFrames: c.offsetFrames,
+                    ...(Number.isFinite(ms) ? { createdAtMs: ms } : {})
+                  };
+                })
+            )
+          },
+          (v) => set({ syncProgress: v })
+        );
 
         const p = get().project;
         if (!p || p.syncLocked) return;
-        const refOffset = findClip(p, ref.id)?.clip.offsetFrames ?? ref.offsetFrames;
-        const placed = new Map<string, ClipSync>([[ref.id, { offsetFrames: refOffset }]]);
-        for (const r of results) {
-          placed.set(r.id, { offsetFrames: refOffset + lagToFrames(r.lagSamples, SYNC_SAMPLE_RATE, p.fps), confidence: r.confidence });
-        }
+        const placed = new Map<string, ClipSync>(results.map((r) => [r.id, { offsetFrames: r.offsetFrames, sync: r.sync }]));
         const synced = p.angles.map((a) => applyAngleSync(a, placed));
         const { offsets, shift } = normalizeOffsets(allClips({ angles: synced }).map((c) => c.offsetFrames));
         let k = 0;
-        const angles = synced.map((a) => ({ ...a, clips: a.clips.map((c) => ({ ...c, offsetFrames: offsets[k++] })) }));
+        const angles = synced.map((a) => ({
+          ...a,
+          clips: a.clips.map((c) => ({ ...c, offsetFrames: offsets[k++], ...(c.sync ? { sync: shiftSync(c.sync, shift) } : {}) }))
+        }));
         let cuts = edit.normalize(p.cuts.map((c) => ({ ...c, frame: c.frame === 0 ? 0 : c.frame + shift })));
         if (cuts.length === 1) {
           // Untouched montage: open on an angle that is actually filming at frame 0 (else black).
@@ -508,7 +559,61 @@ export const useStore = create<Store>()((set, get) => {
       } catch (e) {
         set({ message: `Synchro automatique impossible : ${errorText(e)}` });
       } finally {
-        set({ syncing: false });
+        set({ syncing: false, syncProgress: null });
+      }
+      await get().refreshConcordance();
+    },
+
+    async refreshConcordance() {
+      if (concordanceBusy) {
+        concordanceAgain = true;
+        return;
+      }
+      const p = get().project;
+      if (!p || get().syncing) return;
+      const sound = soundClips(p);
+      const cameras = new Set(p.angles.filter((a) => a.clips.some((c) => sound.includes(c))).map((a) => a.id));
+      const sigs = concordanceSignatures(p);
+      const ids = new Set(allClips(p).map((c) => c.id));
+      const kept = Object.fromEntries(Object.entries(get().concordance).filter(([id]) => ids.has(id) && sigs.has(id)));
+      if (cameras.size < 2) {
+        concordanceKeys.clear();
+        if (Object.keys(get().concordance).length > 0) set({ concordance: {} });
+        return;
+      }
+      const targets = sound.filter((c) => concordanceKeys.get(c.id) !== sigs.get(c.id)).map((c) => c.id);
+      if (targets.length === 0) {
+        if (Object.keys(kept).length !== Object.keys(get().concordance).length) set({ concordance: kept });
+        return;
+      }
+      concordanceBusy = true;
+      try {
+        const engine = getSyncEngine();
+        await loadPcms(engine, sound);
+        const res = await engine.concordance({
+          fps: p.fps,
+          clips: p.angles.flatMap((a) =>
+            a.clips.filter((c) => sound.includes(c)).map((c) => ({ id: c.id, angle: a.id, offsetFrames: c.offsetFrames, durationFrames: c.media.durationFrames }))
+          ),
+          targets
+        });
+        // Keep only what still matches the project (clips may have moved meanwhile).
+        const now = get().project ? concordanceSignatures(get().project!) : new Map<string, string>();
+        const next = { ...kept };
+        for (const [id, values] of Object.entries(res)) {
+          if (now.get(id) !== sigs.get(id)) continue;
+          next[id] = values;
+          concordanceKeys.set(id, sigs.get(id)!);
+        }
+        set({ concordance: next });
+      } catch {
+        // The concordance is a display aid: on failure the bands stay as they were.
+      } finally {
+        concordanceBusy = false;
+      }
+      if (concordanceAgain) {
+        concordanceAgain = false;
+        await get().refreshConcordance();
       }
     },
 
@@ -686,11 +791,17 @@ export const useStore = create<Store>()((set, get) => {
 /** Reset to the initial state (tests). */
 export function resetStore(): void {
   useStore.setState({ ...initialState });
+  resetSyncEngine();
+  concordanceKeys.clear();
+  concordanceBusy = false;
+  concordanceAgain = false;
 }
 
 export interface InitOptions {
   /** Autosave debounce, ms. */
   saveDelayMs?: number;
+  /** Delay before the concordance is refreshed after clips move, ms. */
+  concordanceDelayMs?: number;
 }
 
 /**
@@ -723,7 +834,14 @@ export function initStore(opts: InitOptions = {}): () => void {
     if (timer) clearTimeout(timer);
     timer = setTimeout(flush, delay);
     if (s.saveState !== 'pending') useStore.setState({ saveState: 'pending' });
+    // Clips moved (drag, undo, import...): refresh the concordance once things settle.
+    if (concordanceTimer) clearTimeout(concordanceTimer);
+    concordanceTimer = setTimeout(() => {
+      concordanceTimer = null;
+      void useStore.getState().refreshConcordance();
+    }, opts.concordanceDelayMs ?? 400);
   });
+  let concordanceTimer: ReturnType<typeof setTimeout> | null = null;
   const unsubMedia = api().media.onProgress((p) => useStore.getState().applyMediaProgress(p));
   const unsubExport = api().export.onProgress((p: ExportProgress) => {
     const st = useStore.getState().exportState;
@@ -732,6 +850,7 @@ export function initStore(opts: InitOptions = {}): () => void {
 
   return () => {
     if (timer) clearTimeout(timer);
+    if (concordanceTimer) clearTimeout(concordanceTimer);
     unsubStore();
     unsubMedia();
     unsubExport();

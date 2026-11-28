@@ -1,13 +1,11 @@
-// Web Worker running the audio cross-correlations off the UI thread (see syncClient.ts).
+// Web Worker running the audio sync and the concordance off the UI thread (see syncClient.ts).
+// It lives as long as the window and keeps the PCM it was sent.
 
-import { runSync, type SyncInput, type SyncReply } from './syncJob';
+import { SYNC_SAMPLE_RATE } from '../../shared/ipc';
+import { SyncEngineCore, type EngineMessage } from './syncJob';
 
-self.onmessage = (ev: MessageEvent<SyncInput>) => {
-  let reply: SyncReply;
-  try {
-    reply = { ok: true, results: runSync(ev.data) };
-  } catch (e) {
-    reply = { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
-  self.postMessage(reply);
+const engine = new SyncEngineCore(SYNC_SAMPLE_RATE);
+
+self.onmessage = (ev: MessageEvent<EngineMessage>) => {
+  engine.handle(ev.data, (reply) => self.postMessage(reply));
 };

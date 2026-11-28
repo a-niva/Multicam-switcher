@@ -65,7 +65,8 @@ export function makeProject(opts: MakeProjectOptions = {}): Project {
       media,
       proxy,
       offsetFrames: spec.offsetFrames ?? fallbackOffset,
-      ...(spec.syncConfidence !== undefined ? { syncConfidence: spec.syncConfidence } : {})
+      ...(spec.syncConfidence !== undefined ? { syncConfidence: spec.syncConfidence } : {}),
+      ...(spec.sync ? { sync: spec.sync } : {})
     };
   };
 

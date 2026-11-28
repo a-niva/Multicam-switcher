@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_PPF,
   clampScroll,
+  concordanceAt,
+  concordanceLevel,
   fitView,
   frameToX,
   hitCutEdge,
@@ -16,6 +18,21 @@ import {
 
 const fps25 = { num: 25, den: 1 };
 const ntsc = { num: 24000, den: 1001 };
+
+describe('concordance band', () => {
+  const v = [1, 0.9, null, null, null, 0.1, 0.5];
+  it('one pixel per window, or the mean of several (zoomed out)', () => {
+    expect(concordanceAt(v, 0, 1)).toBe(1);
+    expect(concordanceAt(v, 2, 2)).toBeNull(); // at least one window
+    expect(concordanceAt(v, 0, 2)).toBeCloseTo(0.95);
+    expect(concordanceAt(v, 0, 7)).toBeCloseTo(0.625); // 4 known of 7: mean
+    expect(concordanceAt(v, 1, 6)).toBeNull(); // mostly nobody else films
+    expect(concordanceAt(v, 7, 9)).toBeUndefined();
+  });
+  it('colour levels', () => {
+    expect([0.9, 0.45, 0.1, null].map(concordanceLevel)).toEqual(['ok', 'warn', 'bad', 'none']);
+  });
+});
 
 describe('pixel <-> frame', () => {
   it('round-trips at any zoom and scroll', () => {

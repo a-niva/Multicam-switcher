@@ -28,12 +28,32 @@ export interface Clip {
   proxy: ProxyInfo;
   /** Start of the clip on the project timeline (may be < 0 before normalization). */
   offsetFrames: number;
+  /** Result of the last automatic sync (src/shared/sync/solve.ts). Absent = never synced. */
+  sync?: ClipSyncInfo;
   /**
-   * Peak / second peak of the last auto-sync. Below SYNC_CONFIDENCE_THRESHOLD the clip shows
-   * "synchro incertaine" (1 = not synced: no audio, no usable result, or moved aside after an
-   * overlap). Undefined = the reference clip, or never synced.
+   * Projects saved before ClipSyncInfo: peak / second peak of the old sync (< 2 = uncertain,
+   * undefined = reference). Read only (shared/edit/clips.ts); a new sync replaces it with `sync`.
    */
   syncConfidence?: number;
+}
+/**
+ * How a clip got its place: 'son' = by the sound of the other cameras, 'heure' = from its
+ * shooting time (creation_time) and its camera's clock, 'manuel' = moved by the user,
+ * 'aucune' = no clue, left after the previous clip of its camera.
+ */
+export type SyncSource = 'son' | 'heure' | 'manuel' | 'aucune';
+export interface ClipSyncInfo {
+  source: SyncSource;
+  /** 0..1, how sure the placement is ('son' needs SYNC_RELIABILITY_THRESHOLD). */
+  reliability: number;
+  /** Best positions found by sound (timeline frame of the clip start), best first, at most 3. */
+  candidates: { offsetFrames: number; score: number }[];
+  /** Where the shooting time puts the clip (timeline frame), when its camera clock is known. */
+  predictedOffsetFrames?: number;
+  /** Sound concordance (0..1, ~200 points) for clip starts spanning `curveRange`, for display. */
+  curve?: number[];
+  /** [first, last] clip start (timeline frames) covered by `curve`. */
+  curveRange?: [number, number];
 }
 /** A camera: its clips sorted by offset, never overlapping. */
 export interface Angle { id: AngleId; clips: Clip[] }

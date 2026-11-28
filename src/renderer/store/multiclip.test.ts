@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { installMockApi, makeProject, synthPcm, type MockApi } from '../../../test/helpers';
 import { angleAt } from '../../shared/edit/cuts';
-import { isUncertain, NOT_SYNCED } from '../../shared/edit/clips';
+import { isUncertain } from '../../shared/edit/clips';
 import { allClips, clipAt } from '../../shared/project';
 import type { Project, TimelinePlan } from '../../shared/types';
 import { initStore, resetStore, useStore } from './index';
@@ -10,6 +10,7 @@ import { initStore, resetStore, useStore } from './index';
 const s = () => useStore.getState();
 const SPF = 8000 / 25; // sync.pcm samples per frame
 const layout = (p: Project) => p.angles.map((a) => [a.id, a.clips.map((c) => c.offsetFrames)]);
+const findSync = (id: string) => allClips(s().project!).find((c) => c.id === id)!.sync!;
 
 let mock: MockApi;
 let cleanup: () => void = () => undefined;
@@ -54,7 +55,54 @@ describe('sync, clip by clip', () => {
     const p = s().project!;
     expect(layout(p)).toEqual([[1, [112]], [2, [149, 449]], [3, [0]], [4, [362]]]);
     expect(allClips(p).some(isUncertain)).toBe(false);
+    expect(allClips(p).every((c) => c.sync?.source === 'son' && c.sync.reliability > 0.9)).toBe(true);
     expect(p.cuts).toEqual([{ frame: 0, angle: 3 }]); // opens on the camera filming at 0
+    // Stored frames follow the normalization: the best candidate is the clip's place.
+    for (const c of allClips(p)) expect(c.sync!.candidates[0].offsetFrames, c.id).toBe(c.offsetFrames);
+    // The concordance of every clip is computed after the sync: green where others film.
+    const conc = s().concordance;
+    expect(Object.keys(conc).sort()).toEqual(['a1c1', 'a2c1', 'a2c2', 'a3c1', 'a4c1']);
+    expect(conc.a2c2.every((v) => v !== null && v > 0.8)).toBe(true);
+  });
+
+  it('a manual move marks the clip "Manuel" and refreshes its concordance (red when off)', async () => {
+    const { project, pcm } = multiProject();
+    setup(project, { syncPcm: pcm });
+    await s().runAutoSync();
+    s().setClipOffset('a2c2', 455);
+    expect(findSync('a2c2').source).toBe('manuel');
+    expect(findSync('a2c2').candidates[0].offsetFrames).toBe(449); // still offered in the panel
+    await s().refreshConcordance();
+    expect(s().concordance.a2c2.every((v) => v !== null && v < 0.3)).toBe(true);
+    s().undo();
+    expect(findSync('a2c2').source).toBe('son');
+    await s().refreshConcordance();
+    expect(s().concordance.a2c2.every((v) => v !== null && v > 0.8)).toBe(true);
+  });
+
+  it('places a camera that stopped (battery) by sound, helped by its clock, not end to end', async () => {
+    // Camera 2 films [37, 237) then [737, 937) relative to camera 1: a 500-frame stop.
+    const project = makeProject({
+      angles: [
+        { media: { durationFrames: 1200 } },
+        {
+          clips: [
+            { media: { durationFrames: 200, createdAt: '2026-10-04T18:03:01.480Z' } },
+            { media: { durationFrames: 200, createdAt: '2026-10-04T18:03:29.480Z' } }
+          ]
+        }
+      ]
+    });
+    const pcm: Record<string, Int16Array> = {};
+    const lag: Record<string, [number, number]> = { a1c1: [0, 1200], a2c1: [37, 200], a2c2: [737, 200] };
+    for (const c of allClips(project)) {
+      const [l, n] = lag[c.id];
+      pcm[c.proxy.syncPcmPath!] = synthPcm({ offsetSamples: l * SPF, lengthSamples: n * SPF, noise: 0.02, seed: 3 });
+    }
+    setup(project, { syncPcm: pcm });
+    await s().runAutoSync();
+    expect(layout(s().project!)).toEqual([[1, [0]], [2, [37, 737]]]);
+    expect(findSync('a2c2').predictedOffsetFrames).toBe(737);
   });
 
   it('puts an overlapping clip of the same camera right after the better one, marked', async () => {
@@ -67,7 +115,7 @@ describe('sync, clip by clip', () => {
     expect(a.id).toBe('a2c1');
     expect(a.offsetFrames).toBe(149); // the better confidence keeps its place
     expect(b.offsetFrames).toBe(149 + 200); // the other one goes right after it
-    expect(b.syncConfidence).toBe(NOT_SYNCED);
+    expect(b.sync?.source).toBe('aucune');
     expect(isUncertain(b)).toBe(true);
   });
 

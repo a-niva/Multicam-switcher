@@ -112,6 +112,31 @@ export function peakWindowAt(clipFrame: number, fps: Rational): number {
 }
 
 /**
+ * Concordance shown by one pixel covering windows [w0, w1) (at least w0): the mean of the known
+ * values, null if most windows have no other camera, undefined outside the data.
+ */
+export function concordanceAt(values: (number | null)[], w0: number, w1: number): number | null | undefined {
+  const a = Math.max(0, w0);
+  const b = Math.min(values.length, Math.max(w1, w0 + 1));
+  if (a >= b) return undefined;
+  let sum = 0;
+  let known = 0;
+  for (let i = a; i < b; i++) {
+    const v = values[i];
+    if (v === null) continue;
+    sum += v;
+    known++;
+  }
+  return known * 2 < b - a ? null : sum / known;
+}
+
+/** Colour class of a concordance value: matches, weak, contradicts, nobody else films. */
+export function concordanceLevel(v: number | null): 'ok' | 'warn' | 'bad' | 'none' {
+  if (v === null) return 'none';
+  return v >= 0.6 ? 'ok' : v >= 0.3 ? 'warn' : 'bad';
+}
+
+/**
  * [min, max] of peak windows [w0, w1) (at least window w0), clamped to the data, normalized to
  * [-1, 1]. Null if outside the data. At most ~`maxSamples` windows are read (strided).
  */

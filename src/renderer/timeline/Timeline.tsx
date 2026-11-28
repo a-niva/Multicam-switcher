@@ -16,7 +16,8 @@ import { framesToTimecode } from '../../shared/time';
 import { segmentIndexAt, toSegments } from '../../shared/edit/cuts';
 import { allClips, clipAt, findClip } from '../../shared/project';
 import { selectDuration, useStore, type Store } from '../store';
-import { drawPlayhead, drawStatic, rowAt, rowTop, MONTAGE_H, TRACK_H } from './draw';
+import { badgeAt, drawPlayhead, drawStatic, rowAt, rowTop, MONTAGE_H, TRACK_H, type Badge } from './draw';
+import { LOCK_HINT, SyncPanel } from './SyncPanel';
 import {
   clampScroll,
   fitView,
@@ -42,7 +43,8 @@ type Drag =
 
 type Menu =
   | { kind: 'plan'; x: number; y: number; index: number; frame: number }
-  | { kind: 'clip'; x: number; y: number; clipId: string };
+  | { kind: 'clip'; x: number; y: number; clipId: string }
+  | { kind: 'sync'; x: number; y: number; clipId: string };
 
 /** Range the view may scroll over: [min(0, earliest clip), project end). */
 function rangeOf(s: Store): [number, number] {
@@ -56,6 +58,7 @@ export function Timeline() {
   const frame = useStore((s) => s.frame);
   const playing = useStore((s) => s.playing);
   const syncing = useStore((s) => s.syncing);
+  const syncProgress = useStore((s) => s.syncProgress);
   const selection = useStore((s) => s.selection);
   const canUndo = useStore((s) => s.past.length > 0);
   const canRedo = useStore((s) => s.future.length > 0);
@@ -92,6 +95,7 @@ export function Timeline() {
   const view = useRef<View | null>(null);
   const size = useRef({ w: 0, h: 0 });
   const drag = useRef<Drag | null>(null);
+  const badges = useRef<Badge[]>([]);
   const redraw = useRef<(staticToo: boolean) => void>(() => undefined);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -116,7 +120,7 @@ export function Timeline() {
       if (staticDirty) {
         staticDirty = false;
         base.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawStatic(base, {
+        badges.current = drawStatic(base, {
           project: s.project,
           duration: selectDuration(s),
           selection: s.selection,
@@ -124,8 +128,11 @@ export function Timeline() {
           width: w,
           height: h,
           peaksFor: (p) => getPeaks(p, () => schedule(true)),
-          dropAngle: dropRef.current
+          dropAngle: dropRef.current,
+          concordance: s.concordance
         });
+        // Read by scripts/e2e-fixtures.mjs (the badges are drawn, not DOM elements).
+        if (topRef.current) topRef.current.dataset.badges = JSON.stringify(badges.current);
       }
       top.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawPlayhead(top, s.frame, view.current, w, h);
@@ -141,7 +148,7 @@ export function Timeline() {
       // Refit when the timeline changes shape on its own: clips added, auto-sync finished.
       const count = (q: Store) => (q.project ? allClips(q.project).length : 0);
       if ((prev.syncing && !s.syncing) || count(s) !== count(prev)) view.current = null;
-      let staticToo = s.project !== prev.project || s.selection !== prev.selection;
+      let staticToo = s.project !== prev.project || s.selection !== prev.selection || s.concordance !== prev.concordance;
       if (s.frame !== prev.frame && s.playing && view.current) {
         // Follow the playhead while playing: page to it when it leaves the view.
         const v = view.current;
@@ -230,6 +237,11 @@ export function Timeline() {
     const s = useStore.getState();
     if (!v || !s.project || e.button !== 0) return;
     const { x, y } = localPos(e);
+    const badge = badgeAt(badges.current, x, y);
+    if (badge) {
+      setMenu({ kind: 'sync', x: e.clientX, y: e.clientY, clipId: badge.clipId });
+      return;
+    }
     const row = rowAt(y, s.project.angles);
     if (!row) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -264,7 +276,8 @@ export function Timeline() {
     if (!d) {
       const row = rowAt(y, s.project.angles);
       let cursor = 'default';
-      if (row?.kind === 'ruler') cursor = 'pointer';
+      if (badgeAt(badges.current, x, y)) cursor = 'pointer';
+      else if (row?.kind === 'ruler') cursor = 'pointer';
       else if (row?.kind === 'montage') cursor = hitCutEdge(s.project.cuts, x, v) !== null ? 'ew-resize' : 'pointer';
       else if (row?.kind === 'cam' && !s.project.syncLocked && clipAt(row.angle, xToFrame(x, v))) cursor = 'grab';
       e.currentTarget.style.cursor = cursor;
@@ -397,8 +410,8 @@ export function Timeline() {
             </button>
           )}
         </span>
-        {lockHint && <span className="dim">Déverrouillez la synchro pour décaler un clip.</span>}
-        {syncing && <span className="dim">Synchronisation…</span>}
+        {lockHint && <span className="dim">{LOCK_HINT}</span>}
+        {syncing && <span className="dim">Synchronisation… {syncProgress !== null ? `${Math.round(syncProgress * 100)} %` : ''}</span>}
         <span className="tl-spacer" />
         <button className="tl-icon" onMouseDown={noFocus} onClick={() => zoomButton(1 / ZOOM_STEP)} title="Dézoomer (Ctrl+molette)">
           <ZoomIcon plus={false} />
@@ -457,6 +470,7 @@ export function Timeline() {
           />
         </div>
       </div>
+      {menu?.kind === 'sync' && <SyncPanel clipId={menu.clipId} x={menu.x} y={menu.y} />}
       {menu?.kind === 'clip' && menuClip && (
         <div className="tl-menu" role="menu" style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>
           <div className="tl-menu-title dim">{menuClip.clip.media.path.split(/[\\/]/).pop()}</div>

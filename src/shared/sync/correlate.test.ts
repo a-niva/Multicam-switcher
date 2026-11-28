@@ -1,71 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { synthPcm } from '../../../test/helpers';
-import { SYNC_SAMPLE_RATE } from '../ipc';
-import { correlate, lagToFrames, normalizeOffsets, SYNC_CONFIDENCE_THRESHOLD } from './correlate';
+import { crossCorrelate, lagToFrames, normalizeOffsets, prefixEnergy } from './correlate';
 
 const fps25 = { num: 25, den: 1 };
-const fps23 = { num: 24000, den: 1001 };
-const ref = synthPcm({ lengthSamples: 160000 });
 
-describe('correlate', () => {
-  it.each([0, 296, 11840, -35840, 80000, -1])('finds the exact lag %i', (lag) => {
-    const other = synthPcm({ lengthSamples: 160000, offsetSamples: lag });
-    const r = correlate(ref, other);
-    expect(r.lagSamples).toBe(lag);
-    expect(r.confidence).toBeGreaterThan(SYNC_CONFIDENCE_THRESHOLD);
-  });
-
-  it('handles different lengths and gains', () => {
-    const short = synthPcm({ lengthSamples: 60000, offsetSamples: 50000, gain: 0.2 });
-    expect(correlate(ref, short).lagSamples).toBe(50000);
-    // ref shorter than other, other started earlier
-    const long = synthPcm({ lengthSamples: 200000, offsetSamples: -20000, gain: 1.8 });
-    expect(correlate(short, long).lagSamples).toBe(-70000);
-  });
-
-  it('positive lag means other started later: other.offset = ref.offset + lag', () => {
-    // 37 frames at 25 fps later.
-    const other = synthPcm({ offsetSamples: (37 * SYNC_SAMPLE_RATE) / 25 });
-    const r = correlate(ref, other);
-    expect(lagToFrames(r.lagSamples, SYNC_SAMPLE_RATE, fps25)).toBe(37);
-  });
-
-  it('stays within ±1 frame on a degraded copy (noise, low-pass, gain)', () => {
-    const lag = -112 * 320; // -112 frames at 25 fps
-    const other = synthPcm({ offsetSamples: lag, noise: 0.1, lowpass: 800, gain: 0.3 });
-    const r = correlate(ref, other);
-    expect(Math.abs(lagToFrames(r.lagSamples, SYNC_SAMPLE_RATE, fps25) + 112)).toBeLessThanOrEqual(1);
-    expect(r.confidence).toBeGreaterThan(SYNC_CONFIDENCE_THRESHOLD);
-
-    const lag23 = Math.round((250 * 1001 * SYNC_SAMPLE_RATE) / 24000); // 250 frames at 23.976
-    const other23 = synthPcm({ offsetSamples: lag23, noise: 0.15, lowpass: 1200, gain: 2 });
-    const r23 = correlate(ref, other23);
-    expect(Math.abs(lagToFrames(r23.lagSamples, SYNC_SAMPLE_RATE, fps23) - 250)).toBeLessThanOrEqual(1);
-  });
-
-  it('reports a low confidence on unrelated audio', () => {
-    const unrelated = synthPcm({ seed: 42 });
-    expect(correlate(ref, unrelated).confidence).toBeLessThan(SYNC_CONFIDENCE_THRESHOLD);
-  });
-
-  it('respects maxLagSamples', () => {
-    const other = synthPcm({ offsetSamples: 30000 });
-    const r = correlate(ref, other, { maxLagSamples: 10000 });
-    expect(Math.abs(r.lagSamples)).toBeLessThanOrEqual(10000);
-    expect(correlate(ref, other, { maxLagSamples: 31000 }).lagSamples).toBe(30000);
-  });
-
-  it('handles 4 angles of 3 minutes (zero-padded to 2^22)', () => {
-    const len = 3 * 60 * 8000;
-    const big = synthPcm({ lengthSamples: len });
-    for (const lag of [12345, -400000, 700000]) {
-      const o = synthPcm({ lengthSamples: len - 999, offsetSamples: lag, noise: 0.05 });
-      expect(correlate(big, o).lagSamples).toBe(lag);
+describe('crossCorrelate', () => {
+  it('matches the direct sum for every lag, both signs, different lengths', () => {
+    const ref = Array.from({ length: 37 }, (_, i) => Math.sin(i * 1.3) + (i % 5));
+    const other = Array.from({ length: 23 }, (_, i) => Math.cos(i * 0.7) - (i % 3));
+    const out = crossCorrelate(ref, other, -30, 40);
+    for (let k = -30; k <= 40; k++) {
+      let s = 0;
+      for (let i = 0; i < other.length; i++) if (i + k >= 0 && i + k < ref.length) s += other[i] * ref[i + k];
+      expect(out[k + 30]).toBeCloseTo(s, 9);
     }
-  }, 20000);
+  });
 
-  it('rejects empty audio', () => {
-    expect(() => correlate(new Int16Array(0), ref)).toThrow();
+  it('peaks at the lag where other[i] = ref[i + lag]', () => {
+    const ref = Array.from({ length: 200 }, (_, i) => Math.sin(i * i * 0.01));
+    const other = ref.slice(57, 157);
+    const out = crossCorrelate(ref, other, -100, 150);
+    let best = 0;
+    for (let j = 1; j < out.length; j++) if (out[j] > out[best]) best = j;
+    expect(best - 100).toBe(57);
+  });
+
+  it('prefixEnergy sums squares', () => {
+    expect([...prefixEnergy([1, -2, 3])]).toEqual([0, 1, 5, 14]);
   });
 });
 
