@@ -2,12 +2,15 @@
 // Not part of `npm run check` (it runs ffmpeg, Electron and optionally Resolve).
 //
 //   npm run build
-//   node scripts/e2e-fixtures.mjs [--multi] [--export] [--shots docs/screens] [--exe "<portable>\Multicam Switcher.exe"]
+//   node scripts/e2e-fixtures.mjs [--multi | --battery] [--export] [--shots docs/screens] [--exe "<portable>\Multicam Switcher.exe"]
 //                                 [--port 9541] [--prefix MCTestI]
 //
 // Default scenario: the 4 "simple" fixtures (one clip per camera) dropped as files.
 // --multi: the 4 camera folders of fixtures/media/multi dropped as folders (camera 2 = two clips
 // with a hole): grouping into 4 cameras, exact sync of both clips of camera 2, cuts around the hole.
+// --battery: the 2 camera folders of fixtures/media/battery (camera B stops 40 s): both clips of B
+// at their exact place, sync badges, concordance band, "Positions possibles" panel (screenshot
+// 06-concordance.png with --shots), drag off + back with the panel, undo. Default port 9551.
 //
 // Uses a temporary --user-data-dir and MULTICAM_DATA_DIR (nothing written to %APPDATA% or
 // %LOCALAPPDATA%). With --export it clicks "Exporter vers Resolve" (Resolve projects are named
@@ -24,13 +27,16 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
 const multi = args.includes('--multi');
-const PORT = Number(opt('--port', '9541'));
-const PREFIX = opt('--prefix', multi ? 'MCMulti' : 'MCTestI');
+const battery = args.includes('--battery');
+const PORT = Number(opt('--port', battery ? '9551' : '9541'));
+const PREFIX = opt('--prefix', multi ? 'MCMulti' : battery ? 'MCBattery' : 'MCTestI');
 const doExport = args.includes('--export');
 const shotsDir = args.includes('--shots') ? resolve(ROOT, opt('--shots')) : null;
 const readJson = (name) => JSON.parse(readFileSync(join(ROOT, 'fixtures', name), 'utf8').replace(/^﻿/, ''));
-const expected = readJson(multi ? 'expected-multi.json' : 'expected.json');
-const files = multi ? expected.folders.map((f) => join(ROOT, f)) : expected.angles.map((a) => join(ROOT, a.file));
+const expected = readJson(multi ? 'expected-multi.json' : battery ? 'expected-battery.json' : 'expected.json');
+const files = multi || battery ? expected.folders.map((f) => join(ROOT, f)) : expected.angles.map((a) => join(ROOT, a.file));
+/** Every clip has its sync result, placed by sound with a reliability of at least 50 %. */
+const syncedBySound = (clips) => clips.every((c) => c.sync?.source === 'son' && c.sync.reliability >= 0.5);
 const clipsOf = (p) => p.angles.flatMap((a) => a.clips);
 const clipAt = (angle, f) => angle?.clips.find((c) => f >= c.offsetFrames && f < c.offsetFrames + c.media.durationFrames) ?? null;
 
@@ -194,8 +200,9 @@ try {
   await cdp('Runtime.enable');
   await until('app rendered', () => text('.drop-label'));
   check((await text('.drop-label')) === EMPTY_LABEL, 'empty state: whole window is a drop zone');
-  await shot(multi ? '06-multi-vide.png' : '01-vide.png');
+  if (!battery) await shot(multi ? '06-multi-vide.png' : '01-vide.png');
   if (multi) await multiScenario();
+  else if (battery) await batteryScenario();
   else await simpleScenario();
 } catch (e) {
   failures++;
@@ -223,7 +230,7 @@ async function simpleScenario() {
     () => {
       const p = savedProject();
       return p && p.angles.length === 4 && clipsOf(p).every((c) => c.proxy.status === 'ready') &&
-        p.angles.filter((a) => a.id !== 1).every((a) => a.clips[0].syncConfidence !== undefined) ? p : null;
+        clipsOf(p).every((c) => c.sync) ? p : null;
     },
     300000,
     500
@@ -233,8 +240,8 @@ async function simpleScenario() {
   const offsets = synced.angles.map((a) => a.clips[0].offsetFrames);
   const want = expected.angles.map((a) => a.offsetFramesNormalized);
   check(JSON.stringify(offsets) === JSON.stringify(want), `offsets ${JSON.stringify(offsets)} == expected ${JSON.stringify(want)}`);
-  const conf = synced.angles.filter((a) => a.id !== 1).map((a) => +a.clips[0].syncConfidence.toFixed(2));
-  check(conf.every((c) => c >= 2), `confidence ${JSON.stringify(conf)} >= threshold 2 (no "synchro incertaine")`);
+  const reliab = clipsOf(synced).map((c) => c.sync.reliability);
+  check(syncedBySound(clipsOf(synced)), `placed by sound, reliability ${JSON.stringify(reliab)} >= 0.5 (badge "Son")`);
   check(!synced.syncLocked, 'sync unlocked before the first cut');
   check(synced.cuts.length === 1 && synced.cuts[0].angle === 3, `montage opens on angle 3 (filming at 0): ${JSON.stringify(synced.cuts)}`);
   await until('videos ready', () => evaluate(`[...document.querySelectorAll('.tile video')].every(v => v.readyState >= 2)`), 30000);
@@ -382,8 +389,7 @@ async function multiScenario() {
       const p = savedProject();
       if (!p || clipsOf(p).length !== expected.clips.length) return null;
       if (!clipsOf(p).every((c) => c.proxy.status === 'ready')) return null;
-      // After the sync only the reference clip has no confidence.
-      return clipsOf(p).filter((c) => c.syncConfidence === undefined).length === 1 ? p : null;
+      return clipsOf(p).every((c) => c.sync) ? p : null;
     },
     300000,
     500
@@ -397,8 +403,8 @@ async function multiScenario() {
     const c = clipsOf(synced).find((x) => rel(x.media.path) === e.file);
     check(c && c.offsetFrames === e.offsetFramesNormalized, `${e.file} at ${c?.offsetFrames} == expected ${e.offsetFramesNormalized}`);
   }
-  const conf = clipsOf(synced).filter((c) => c.syncConfidence !== undefined).map((c) => +c.syncConfidence.toFixed(2));
-  check(conf.every((c) => c >= 2), `confidence ${JSON.stringify(conf)} >= threshold 2 (no "synchro incertaine")`);
+  const reliab = clipsOf(synced).map((c) => c.sync.reliability);
+  check(syncedBySound(clipsOf(synced)), `placed by sound, reliability ${JSON.stringify(reliab)} >= 0.5 (badge "Son")`);
   check(synced.cuts.length === 1 && synced.cuts[0].angle === 3, `montage opens on camera 3 (filming at 0): ${JSON.stringify(synced.cuts)}`);
   check(/^multi_/.test(synced.name), `project named after the folder of the cameras: ${synced.name}`);
   await until('videos ready', () => evaluate(`[...document.querySelectorAll('.tile video')].every(v => v.readyState >= 2)`), 30000);
@@ -478,4 +484,122 @@ async function multiScenario() {
     planMatchesApp(finalProject, planJson);
     console.log(`PLAN ${planPath}`);
   }
+}
+
+async function batteryScenario() {
+  // ---------- a. drop the 2 camera folders -> sync: B2 at its place, not after B1 ----------
+  await drop(files);
+  await until('2 cameras', async () => (await evaluate(`document.querySelectorAll('.tile.has-angle').length`)) === 2, 60000);
+  const t0 = Date.now();
+  const synced = await until(
+    'proxies + sync',
+    () => {
+      const p = savedProject();
+      if (!p || clipsOf(p).length !== expected.clips.length) return null;
+      return clipsOf(p).every((c) => c.proxy.status === 'ready' && c.sync) ? p : null;
+    },
+    300000,
+    500
+  );
+  console.log(`     proxies + sync in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  const rel = (path) => path.slice(ROOT.length + 1).replace(/\\/g, '/');
+  const byFile = (p, file) => clipsOf(p).find((x) => rel(x.media.path) === file);
+  for (const e of expected.clips) {
+    const c = byFile(synced, e.file);
+    check(c && c.offsetFrames === e.offsetFramesNormalized, `${e.file} at ${c?.offsetFrames} == expected ${e.offsetFramesNormalized} (${c?.sync?.source} ${c?.sync?.reliability})`);
+  }
+  check(syncedBySound(clipsOf(synced)), 'every clip placed by sound, reliability >= 50 %');
+  const b2File = expected.clips[2].file;
+  const b2 = byFile(synced, b2File);
+  const b1 = byFile(synced, expected.clips[1].file);
+  check(b2.offsetFrames !== b1.offsetFrames + b1.media.durationFrames, 'B2 is not stuck right after B1');
+  check(
+    b2.sync.predictedOffsetFrames !== undefined && Math.abs(b2.sync.predictedOffsetFrames - b2.offsetFrames) <= 1,
+    `the clock of camera B (set by B1) predicts B2 at ${b2.sync.predictedOffsetFrames}`
+  );
+  await until('videos ready', () => evaluate(`[...document.querySelectorAll('.tile video')].every(v => v.readyState >= 2)`), 30000);
+
+  // ---------- b. badges and concordance band (drawn on the canvas) ----------
+  const area = await rectOf('.tl-area');
+  const badges = () => evaluate(`JSON.parse(document.querySelectorAll('.tl-canvas')[1].dataset.badges || '[]')`);
+  const list = await until('3 badges', async () => {
+    const b = await badges();
+    return b.length === 3 ? b : null;
+  }, 10000);
+  check(list.every((b) => /^Son · \d+ %$/.test(b.label)), `badges: ${list.map((b) => b.label).join(' | ')}`);
+  const dur = expected.timelineFrames;
+  const xOf = (f) => ((f + 0.5) * area.w) / dur; // relative to the track area (view fits the project)
+  const bandY = (row) => 60 + 44 * row + 2; // rowTop(row) + inside the 5 px band
+  const pixel = (x, y) =>
+    evaluate(`(() => { const c = document.querySelectorAll('.tl-canvas')[0]; const d = window.devicePixelRatio || 1;
+      return [...c.getContext('2d').getImageData(Math.round(${x} * d), Math.round(${y} * d), 1, 1).data].slice(0, 3); })()`);
+  const isGreen = ([r, g, b]) => g > 150 && r < 120 && b < 170;
+  const isRed = ([r, g]) => r > 200 && g < 140;
+  const b2Mid = b2.offsetFrames + b2.media.durationFrames / 2;
+  const green = await until('green band on B2', async () => (isGreen(await pixel(xOf(b2Mid), bandY(1))) ? true : null), 30000);
+  check(green, 'concordance band of B2 is green');
+  const holeMid = b1.offsetFrames + b1.media.durationFrames + 400;
+  const holePx = await pixel(xOf(holeMid), bandY(0));
+  check(!isGreen(holePx) && !isRed(holePx), `band of camera A grey during the stop of B (${holePx})`);
+
+  // ---------- c. "Positions possibles" panel ----------
+  const b2Badge = list.find((b) => b.clipId === b2.id);
+  const openPanel = async (badge) => {
+    await click(area.x + badge.x + badge.w / 2, area.y + badge.y + badge.h / 2);
+    return until('panel', () => text('.tl-sync'), 3000);
+  };
+  let panel = await openPanel(b2Badge);
+  check(/Positions possibles/.test(panel) && /Concordance du son/.test(panel) && /heure de tournage/.test(panel), 'click on the badge opens "Positions possibles"');
+  check(await evaluate(`document.querySelectorAll('.tl-sync svg .peak').length >= 1 && !!document.querySelector('.tl-sync svg .time')`), 'curve with numbered peaks and the shooting time');
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await shot('06-concordance.png');
+  await press('Escape');
+  await sleep(150);
+  check((await text('.tl-sync')) === null, 'Escape closes the panel');
+
+  // ---------- d. drag B2 off -> "Manuel", red band; the panel puts it back; undo ----------
+  const yClip = area.y + 60 + 44 + 28;
+  const x0 = area.x + xOf(b2Mid);
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: yClip, button: 'left', clickCount: 1 });
+  for (let k = 1; k <= 4; k++) await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + 2 * k, y: yClip, button: 'left', buttons: 1 });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x0 + 8, y: yClip, button: 'left', clickCount: 1 });
+  let p = await until('drag saved', () => {
+    const q = savedProject();
+    const c = q && byFile(q, b2File);
+    return c && c.offsetFrames !== b2.offsetFrames ? q : null;
+  }, 5000);
+  const dragged = byFile(p, b2File);
+  check(dragged.sync.source === 'manuel', `dragged B2 to ${dragged.offsetFrames}: badge "Manuel"`);
+  const red = await until('red band', async () => (isRed(await pixel(xOf(dragged.offsetFrames + 600), bandY(1))) ? true : null), 15000);
+  check(red, 'concordance band of B2 turns red once off');
+  const manualBadge = await until('Manuel badge', async () => (await badges()).find((b) => b.clipId === b2.id && b.label === 'Manuel') ?? null, 5000);
+  panel = await openPanel(manualBadge);
+  const peak = await rectOf('.tl-sync svg .peak[data-peak="1"] circle');
+  await click(peak.x + peak.w / 2, peak.y + peak.h / 2);
+  p = await until('peak 1 chosen', () => {
+    const q = savedProject();
+    const c = q && byFile(q, b2File);
+    return c && c.offsetFrames === b2.offsetFrames ? q : null;
+  }, 5000);
+  check(true, `click on peak 1 puts B2 back at ${b2.offsetFrames}`);
+  await press('Escape');
+  await press('z', 2);
+  await press('z', 2);
+  p = await until('undo x2', () => {
+    const q = savedProject();
+    const c = q && byFile(q, b2File);
+    return c && c.offsetFrames === b2.offsetFrames && c.sync.source === 'son' ? q : null;
+  }, 5000);
+  check(true, 'Ctrl+Z twice: B2 back to its sound place, badge "Son"');
+
+  // ---------- e. locked: the panel refuses with the usual sentence ----------
+  const lock = await rectOf('.tl-lock');
+  await click(lock.x + lock.w / 2, lock.y + lock.h / 2);
+  await until('locked', () => evaluate("document.querySelector('.tl-lock')?.classList.contains('on') ?? false"), 3000);
+  panel = await openPanel((await badges()).find((b) => b.clipId === b2.id));
+  const timeBtn = await rectOf('.tl-sync button[data-time]');
+  await click(timeBtn.x + timeBtn.w / 2, timeBtn.y + timeBtn.h / 2);
+  await until('refusal', async () => /Déverrouillez la synchro pour décaler un clip/.test((await text('.tl-sync')) ?? ''), 3000);
+  check(true, 'sync locked: moving from the panel is refused with the usual sentence');
+  await press('Escape');
 }
