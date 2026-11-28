@@ -30,12 +30,17 @@ UTILISATION
    tournage. Au-delà de 4 caméras, les clips en trop ne sont pas importés.
    Pour ajouter des clips à une caméra précise : les déposer sur sa piste (ou son nom).
 2. L'application prépare des copies légères des vidéos puis synchronise chaque clip
-   par le son. Elle choisit seule la piste audio la plus exploitable de chaque fichier
-   (une piste muette est ignorée), prend comme référence le clip au son le plus long, et
-   recale un clip difficile en passant par un autre clip déjà synchronisé.
-   Un clip sans son, ou impossible à caler, reste à la suite du précédent.
-   Un clip marqué « synchro incertaine » se corrige en le glissant ; les boutons ‹ ›
-   d'une piste décalent toute la caméra (une image à la fois).
+   par le son, en le comparant à tous les clips des autres caméras. Elle choisit seule
+   la piste audio la plus exploitable de chaque fichier (une piste muette est ignorée)
+   et s'aide de l'heure de tournage : une caméra arrêtée puis relancée (batterie) retrouve
+   la bonne place pour chacun de ses clips. Un clip sans son est placé d'après son heure
+   de tournage quand c'est possible, sinon il reste à la suite du précédent.
+   En haut de chaque clip, une fine bande dit si son son concorde avec les autres caméras :
+   vert = oui, ambre = peu, rouge = non, gris = aucune autre caméra ne filme.
+   La pastille au début du clip (« Son · 97 % », « Heure · approx. », « Manuel »,
+   « Incertain ») s'ouvre d'un clic sur les « Positions possibles » : cliquer une
+   position y place le clip. On peut aussi glisser le clip ; les boutons ‹ › d'une piste
+   décalent toute la caméra (une image à la fois).
    Clic droit sur un clip : « Déplacer vers la caméra N », « Retirer ce clip ».
 3. Lancer la lecture (Espace) et appuyer sur 1, 2, 3 ou 4 pour couper vers cet angle.
    Un clic sur une vignette fait la même chose.
