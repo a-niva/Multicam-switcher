@@ -55,9 +55,9 @@ export function SyncPanel({ clipId, x, y }: { clipId: string; x: number; y: numb
     return curve[i];
   };
 
-  // Stay inside the window.
+  // Above the badge (the timeline is at the bottom: the clip and its band stay visible), inside the window.
   const left = Math.max(8, Math.min(x, window.innerWidth - W - 40));
-  const top = y + 250 > window.innerHeight ? Math.max(8, y - 250) : y + 12;
+  const top = y > 300 ? y - 290 : Math.min(y + 16, window.innerHeight - 290);
   const predicted = s?.predictedOffsetFrames;
 
   return (

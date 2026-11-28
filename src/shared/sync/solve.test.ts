@@ -53,6 +53,30 @@ describe('solveSync: camera B stops for 5 minutes (battery)', () => {
   }, 60000);
 });
 
+describe('solveSync: identical claps at a regular pace', () => {
+  it('a partial match (some claps lined up) or a single clap heard elsewhere does not fool it', () => {
+    // Faint background + the same clap burst every 1.8 s (the "multi" fixture of make-fixtures.ps1).
+    const n = 40 * S;
+    const scene = synthPcm({ seed: 21, lengthSamples: n, gain: 0.05 });
+    const burst = synthPcm({ seed: 22, lengthSamples: 480 });
+    for (let t = 2 * S; t + 480 < n; t += Math.round(1.8 * S)) {
+      for (let i = 0; i < 480; i++) scene[t + i] = Math.max(-32768, Math.min(32767, scene[t + i] + burst[i] * Math.exp(-i / 60)));
+    }
+    // Frames: cam1 [112, 612), cam2 [149, 349) + [449, 649), cam3 [0, 500), cam4 [362, 862).
+    const part = (start: number, len: number) => scene.slice(start * SPF, (start + len) * SPF);
+    const res = run([
+      { id: 'c1', angle: 1, durationFrames: 500, offsetFrames: 0, pcm: part(112, 500) },
+      { id: 'c2a', angle: 2, durationFrames: 200, offsetFrames: 0, pcm: part(149, 200) },
+      { id: 'c2b', angle: 2, durationFrames: 200, offsetFrames: 200, pcm: part(449, 200) },
+      { id: 'c3', angle: 3, durationFrames: 500, offsetFrames: 0, pcm: part(0, 500) },
+      { id: 'c4', angle: 4, durationFrames: 500, offsetFrames: 0, pcm: part(362, 500) }
+    ]);
+    const got = Object.fromEntries([...res].map(([id, p]) => [id, p.offsetFrames]));
+    expect(got).toEqual({ c1: 0, c2a: 37, c2b: 337, c3: -112, c4: 250 });
+    expect([...res.values()].every((p) => p.sync.source === 'son')).toBe(true);
+  });
+});
+
 describe('solveSync: shooting time', () => {
   /** A repeating sound: the same 10 s over and over after a first unique minute. */
   function repetitiveScene(): Int16Array {

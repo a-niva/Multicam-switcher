@@ -170,37 +170,43 @@ export function solveSync(req: SolveRequest, m: Matcher, onProgress?: (p: number
     const angle = clips.get(id)!.angle;
     const partners = [...pos.keys()].filter((y) => y !== id && clips.get(y)!.angle !== angle);
     const predicted = predict(id).map((p) => p.pos);
-    const entries: { pos: number; e: number; z: number; partner: string }[] = [];
+    const entries: { pos: number; e: number; z: number; rho: number; partner: string }[] = [];
     for (const y of partners) {
       const py = pos.get(y)!;
       const cands = m.candidates(id, y);
-      for (const c of cands) entries.push({ pos: py + c.lag, e: c.evidence, z: c.z, partner: y });
+      for (const c of cands) entries.push({ pos: py + c.lag, e: c.evidence, z: c.z, rho: c.rho, partner: y });
       for (const p of predicted) {
         if (cands.some((c) => Math.abs(py + c.lag - p) <= 3 * sigma)) continue;
         const overlap = Math.min(p + dur(id), py + dur(y)) - Math.max(p, py);
         if (overlap < sr) continue;
         const f = m.fine(id, y, p - py, 3 * sigma + sr);
-        if (f) entries.push({ pos: py + f.lag, e: f.evidence, z: f.z, partner: y });
+        if (f) entries.push({ pos: py + f.lag, e: f.evidence, z: f.z, rho: f.rho, partner: y });
       }
     }
     if (entries.length === 0) return null;
-    entries.sort((a, b) => b.e - a.e || b.z - a.z);
+    // Evidence saturates on clean sound: a position where only part of the sound lines up (two
+    // claps out of three, a single clap heard by a clip that does not really overlap). Each
+    // position is also weighed by its correlation relative to the best one found for this clip.
+    const bestRho = Math.max(...entries.map((en) => en.rho));
+    const relRho = (en: (typeof entries)[number]) => (bestRho > 0 ? en.rho / bestRho : 0);
+    entries.sort((a, b) => b.e * relRho(b) - a.e * relRho(a) || b.z - a.z);
     // Entries agreeing within 2 frames form one position; evidence from different partners adds
     // up (1 - Π(1 - e), the best entry of each partner only).
-    const clusters: (Cluster & { miss: number; seen: Set<string> })[] = [];
+    const clusters: (Cluster & { miss: number; seen: Set<string>; strength: number })[] = [];
     for (const en of entries) {
       const cl = clusters.find((c) => Math.abs(c.pos - en.pos) <= clusterTol);
       if (!cl) {
-        clusters.push({ pos: en.pos, evidence: 0, z: en.z, partner: en.partner, score: 0, miss: 1 - en.e, seen: new Set([en.partner]) });
+        clusters.push({ pos: en.pos, evidence: 0, z: en.z, partner: en.partner, score: 0, miss: 1 - en.e, seen: new Set([en.partner]), strength: relRho(en) });
       } else if (!cl.seen.has(en.partner)) {
         cl.seen.add(en.partner);
         cl.miss *= 1 - en.e;
         cl.z = Math.max(cl.z, en.z);
+        cl.strength = Math.max(cl.strength, relRho(en));
       }
     }
     for (const cl of clusters) {
       cl.evidence = 1 - cl.miss;
-      let s = cl.evidence;
+      let s = cl.evidence * cl.strength;
       if (predicted.length > 0) {
         cl.prior = Math.max(...predicted.map((p) => Math.exp(-0.5 * ((cl.pos - p) / sigma) ** 2)));
         s *= 0.6 + 0.4 * cl.prior;
